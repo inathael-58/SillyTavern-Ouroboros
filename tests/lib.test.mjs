@@ -708,7 +708,7 @@ test('apiErrorText shows the reason hidden in a Connection Manager error', async
     assert.match(apiErrorText(wrap('Authentication Fails, Your api key is invalid')), /API key ไม่ถูกต้อง/);
     assert.match(apiErrorText(wrap('Response not OK')), /หาไม่เจอ/);
     assert.equal(apiErrorText(wrap('something odd')), 'API request failed: something odd');
-    assert.equal(apiErrorText(new Error('ไม่ตอบภายใน 120 วินาที')), 'ไม่ตอบภายใน 120 วินาที');
+    assert.match(apiErrorText(new Error('ไม่ตอบภายใน 120 วินาที')), /^ไม่ตอบภายใน 120 วินาที \(.*รอคำตอบนานสุด/);
     assert.equal(apiErrorText('plain'), 'plain');
 });
 
