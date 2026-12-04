@@ -13,7 +13,7 @@ import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressO
 
 const MODULE = 'ouroboros';
 const LOG = '[Ouroboros]';
-const VERSION = '0.7.2'; // ให้ตรงกับ manifest.json เสมอ
+const VERSION = '0.7.3'; // ให้ตรงกับ manifest.json เสมอ
 const BASE_URL = new URL('.', import.meta.url);
 const FILES = ['index.js', 'lib.js', 'engine.js', 'panel.js', 'ai.js', 'diag.js', 'launcher.js', 'theme-palette.js', 'style.css', 'manifest.json'];
 
@@ -31,7 +31,7 @@ const DEFAULTS = {
     architectBudget: 6000,  // token ของเนื้อเรื่องล่าสุดที่ส่งให้ผู้ทอชะตา (ประมาณ)
     architectMaxTokens: 4000,   // room for thinking models; a cap, not what is spent
     scoutMaxTokens: 2000,
-    timeoutSec: 120,
+    timeoutSec: 300,        // thinking models (DeepSeek v4 pro) can think for minutes on a long chat
     leakAction: 'warn',     // warn | swipe | off
     scoutBackup: '',        // '' = none; used when the main API refuses or fails
     architectBackup: '',
@@ -56,6 +56,11 @@ function settings() {
         if (Number(s.scoutMaxTokens) === 600) s.scoutMaxTokens = DEFAULTS.scoutMaxTokens;
         if (Number(s.architectMaxTokens) === 2500) s.architectMaxTokens = DEFAULTS.architectMaxTokens;
         s.capsRaised = true;
+    }
+    // 0.7.3: 120 s cut DeepSeek v4 pro off mid-thought on a long chat; raise the untouched default
+    if (!s.timeoutRaised) {
+        if (Number(s.timeoutSec) === 120) s.timeoutSec = DEFAULTS.timeoutSec;
+        s.timeoutRaised = true;
     }
     return s;
 }
@@ -308,7 +313,7 @@ function mountSettings() {
         <small class="ouro-set-hint">token โดยประมาณ ข้อความเก่ากว่านี้ใช้สรุปจาก Memory Hub แทน (ถ้าติดตั้งไว้)</small>
         <div class="ouro-set-row"><span>คำตอบผู้เก็บปมสูงสุด</span><input id="ouro_scout_max" type="number" min="300" max="16000" step="100" class="text_pole" value="${Number(s.scoutMaxTokens)}"></div>
         <div class="ouro-set-row"><span>คำตอบผู้ทอชะตาสูงสุด</span><input id="ouro_arch_max" type="number" min="500" max="16000" step="100" class="text_pole" value="${Number(s.architectMaxTokens)}"></div>
-        <div class="ouro-set-row"><span>รอคำตอบนานสุด (วินาที)</span><input id="ouro_timeout" type="number" min="20" max="600" class="text_pole" value="${Number(s.timeoutSec)}"></div>
+        <div class="ouro-set-row"><span>รอคำตอบนานสุด (วินาที)</span><input id="ouro_timeout" type="number" min="20" max="900" class="text_pole" value="${Number(s.timeoutSec)}"></div>
         <label class="ouro-set-label" for="ouro_template">แม่แบบบันทึกลับ <small>{{phase}} {{beat}} {{seeds}} {{secrets}}</small></label>
         <textarea id="ouro_template" class="text_pole" rows="6">${esc(s.template)}</textarea>
         <div class="ouro-set-actions"><button class="menu_button" id="ouro_template_reset">คืนค่าแม่แบบ</button></div>
@@ -352,7 +357,7 @@ function mountSettings() {
     num('#ouro_budget', 'architectBudget', 1000, 60000);
     num('#ouro_arch_max', 'architectMaxTokens', 500, 16000);
     num('#ouro_scout_max', 'scoutMaxTokens', 300, 16000);
-    num('#ouro_timeout', 'timeoutSec', 20, 600);
+    num('#ouro_timeout', 'timeoutSec', 20, 900);
     $('#ouro_leak').on('change', function () { settings().leakAction = this.value; saveSettings(); });
     $('#ouro_launcher_on').on('change', function () { settings().launcher = this.checked; saveSettings(); renderLauncher(); });
     $('#ouro_launcher_reset').on('click', () => { resetLauncherPos(); $('#ouro_launcher_on').prop('checked', true); });

@@ -44,12 +44,16 @@ function countUsage(role, inChars, outChars, failed) {
     try { localStorage.setItem(USAGE_KEY, JSON.stringify(u)); } catch { /* ignore */ }
 }
 
+// a call that ran out of time is not asked again on the same API: a thinking model that took this long
+// will take as long again, and the provider bills it a second time
+const timedOut = ms => Object.assign(new Error(`ไม่ตอบภายใน ${ms / 1000} วินาที`), { timeout: true, skip: true });
+
 async function callOne(src, messages, maxTokens, timeoutMs, signal) {
     const c = ctx();
     if (signal?.aborted) throw new Error('หยุดแล้ว');
     if (src === 'main') {
         let timer;
-        const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`ไม่ตอบภายใน ${timeoutMs / 1000} วินาที`)), timeoutMs); });
+        const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(timedOut(timeoutMs)), timeoutMs); });
         const stop = new Promise((_, rej) => signal?.addEventListener('abort', () => rej(new Error('หยุดแล้ว')), { once: true }));
         try {
             const text = await Promise.race([c.generateRaw({ prompt: structuredClone(messages), responseLength: maxTokens }), timeout, stop]);
@@ -67,7 +71,7 @@ async function callOne(src, messages, maxTokens, timeoutMs, signal) {
         return { text: String(res?.content ?? ''), reasoning: String(res?.reasoning ?? '') };
     } catch (e) {
         if (signal?.aborted) throw new Error('หยุดแล้ว');
-        if (ac.signal.aborted) throw new Error(`ไม่ตอบภายใน ${timeoutMs / 1000} วินาที`);
+        if (ac.signal.aborted) throw timedOut(timeoutMs);
         throw e;
     } finally { clearTimeout(timer); }
 }
@@ -113,7 +117,7 @@ export async function ask({ role = 'other', source, backup = '', system, user, m
                 countUsage(role, inChars, out.length, true);
                 if (signal?.aborted) throw new Error('หยุดแล้ว');
                 console.warn(LOG, `${label} attempt ${attempt + 1} failed`, e);
-                if (attempt === 1 || (e.skip && chain.length > i + 1)) { errors.push(`${label}: ${apiErrorText(e)}`); break; }
+                if (attempt === 1 || e.timeout || (e.skip && chain.length > i + 1)) { errors.push(`${label}: ${apiErrorText(e)}`); break; }
             }
         }
     }
