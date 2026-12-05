@@ -332,6 +332,7 @@ const ARCHITECT_SYSTEM = `You are the hidden architect of an ongoing interactive
 
 Rules:
 - The story that already happened is canon. A fate that contradicts it must be marked "contradicted".
+- The player may leave the road the card, the lore or canon laid out. Follow them: fates bend to what the player did, never the player back to a fate. If no living fate of a layer can follow where the story went, mark them all "contradicted", the last one too; the system then lets you write a fresh set rooted in where the story is now.
 - A good fate reuses threads (seeds) the story already planted, so its twist feels inevitable in hindsight.
 - Score each living fate 0–100: fit with what actually happened, how many planted seeds it can pay off, and fit with the player's wished moods.
 - Never decide the winner yourself; the system locks the best fate at the right time.
@@ -417,6 +418,7 @@ async function runArchitect(reason) {
         if (room[l] > 0) tasks.push(`Create ${room[l]} new fate(s) for layer "${l}"${what}, one per tone, in this order: ${askedTones[l].map((t, i) => `fate ${i + 1} "${t}"`).join(', ')} ("bright" = ends well, earned; "bittersweet" = a win that costs; "dark" = a real loss or a betrayal that lands). Give each "id" a new letter, "layer":"${l}", "tone", "truth", up to 3 "twists", "ending", "scent" (ONE word naming its theme), "shadow" (one vague, evocative sentence that hints without revealing), "needs" (ids of seeds it would pay off) a "score", and "harm" (every named character this fate makes the villain, kills or turns traitor, as [{"name","role"}] with role "villain", "dies" or "betrays"; [] if none).`);
     }
     if (live.length) tasks.push('For every living or locked fate listed, return {"id","score","contradicted","reason"} and, if useful, refined "twists"/"ending"/"needs". Do not change a locked fate\'s truth.');
+    if (lays.some(l => lockedFate(st, l))) tasks.push('For each LOCKED fate also return "unreachable": true or false. true only when what happened on the page makes its truth impossible now, so no twist or new road could still bring it out (put why in "reason"). The player taking another road is not enough: first look for a way the truth can still reach them where they are now, and if there is one, answer false and bend the "twists"/"ending" toward it.');
     tasks.push('"seedFates": for each open seed, the fate ids that could use it. Old seeds come round again on later passes: tie one to a fate when it fits.');
     tasks.push('"stale": ids of open seeds the story has clearly moved on from and that no possible fate needs; they stop being sent (most passes: none).');
     tasks.push('"focus": up to 3 open seed ids the writer should touch soon. Near the climax include at least one seed from the setup phase, so the ending echoes the beginning.');
@@ -478,6 +480,11 @@ async function runArchitect(reason) {
     st.quiet = 0;
     if (usedBackup) host.diag(`architect used the backup API (${reason})`);
     if (res.blocked?.length) host.diag(`blocked ${res.blocked.length} fate(s) that broke a protection`);
+    if (res.restarted?.length) host.diag(`layer ${res.restarted.join('/')} started over: no fate could follow the story`);
+    if (res.stuck?.length) {
+        host.diag(`locked fate ${res.stuck.join('/')} flagged unreachable`);
+        host.notify?.('เรื่องแหวกไปไกลจนความจริงที่ล็อกไว้อาจไปต่อไม่ได้ ดูที่หน้าหลักของแผง');
+    }
     const after = progressOf(st, chat);
     st.lastPhase = `${after.mainPhase}/${after.phase}`;
     st.lastWeave = { at: Date.now(), reason, added: res.added.length, pruned: res.pruned.length, locked: res.locked.length };
@@ -486,6 +493,8 @@ async function runArchitect(reason) {
     host.diag(`architect ok (${reason}): +${res.added.length} -${res.pruned.length} lock ${res.locked.length}`);
     // a fate just locked: write its notebook right away rather than at the next cadence
     if (res.locked.length) weaveNow('secrets');
+    // a layer lost its last fate: write the fresh set now, not a whole cadence later
+    else if (res.restarted?.length) weaveNow('cut');
 }
 
 export const phaseLabel = id => phaseInfo(id).label;

@@ -340,6 +340,7 @@ export function newState(o = {}, rand = Math.random) {
         lastArchitectAt: -1,
         lastScoutAt: -1,
         cutPending: false,
+        lockHold: {},
         history: [],
     };
 }
@@ -615,12 +616,23 @@ export function applyArchitect(st, out, { at, prog, noRush = false }) {
             if (raw.needs) fate.needs = strList(raw.needs, 12);
             if (Number.isFinite(Number(raw.score))) fate.score = clamp(Math.round(Number(raw.score)), 0, 100);
             fate.lowStreak = fate.score < 25 ? (fate.lowStreak ?? 0) + 1 : 0;
+            fate.rated = (fate.rated ?? 0) + 1;
             if (fate.status === 'alive') {
                 const others = alive(st, fate.layer).filter(f => f !== fate).length;
                 if (others > 0 && (raw.contradicted === true || fate.lowStreak >= 2)) {
                     pruneFate(st, fate, at, raw.reason || (raw.contradicted ? 'ขัดกับเรื่องที่เกิดขึ้นจริง' : 'คะแนนต่ำติดกัน'));
                     res.pruned.push(fate.id);
+                } else if (raw.contradicted === true) {
+                    // the last fate of its layer, and the story went where it cannot follow: start the layer over
+                    pruneFate(st, fate, at, raw.reason || 'เรื่องแหวกไปทางที่ชะตานี้ตามไม่ได้แล้ว');
+                    restartLayer(st, fate.layer);
+                    res.pruned.push(fate.id);
+                    res.restarted = [...(res.restarted ?? []), fate.layer];
                 }
+            } else if (fate.status === 'locked' && typeof raw.unreachable === 'boolean') {
+                // the Architect's flag that the locked truth can no longer come true; the player decides
+                if (!raw.unreachable) delete fate.stuck;
+                else if (!fate.stuck) { fate.stuck = { at, reason: clipProse(raw.reason, 300), seen: false }; res.stuck = [...(res.stuck ?? []), fate.id]; }
             }
             res.changed = true;
             continue;
@@ -831,7 +843,10 @@ export function lockIfDue(st, prog, layer, at) {
     const due = point != null && p >= point;
     const lastOne = live.length === 1 && p >= SPAWN_UNTIL && !st.cutPending;
     if (!due && !lastOne) return null;
+    // a layer that started over: its new fates get scored once before one can become the truth
+    if (st.lockHold?.[layer] && !live.some(f => f.rated || f.bornAt < at)) return null;
     const best = [...live].sort((a, b) => (fateRank(st, b) - fateRank(st, a)) || (a.bornAt - b.bornAt))[0];
+    if (st.lockHold) delete st.lockHold[layer];
     best.status = 'locked';
     best.lockedAt = at;
     for (const f of live) if (f !== best) pruneFate(st, f, at, 'อีกชะตาถูกเลือกเป็นความจริง');
@@ -839,12 +854,44 @@ export function lockIfDue(st, prog, layer, at) {
     return best.id;
 }
 
+/**
+ * A layer with no fates left starts over: new fates may be born past the spawn window, and none
+ * locks until the Architect has scored them once (so a fresh truth is chosen, not the first one written).
+ */
+export function restartLayer(st, layer) {
+    st.cutPending = true;
+    st.lockHold = { ...(st.lockHold ?? {}), [layer]: true };
+}
+
 /** "ตัดด้าย": throw away every unlocked fate; the Architect writes new ones next. */
 export function cutThreads(st, at) {
     const live = alive(st);
     for (const f of live) pruneFate(st, f, at, 'ตัดด้าย (ผู้เล่นขอชะตาใหม่)');
-    if (live.length) st.cutPending = true;
+    for (const l of new Set(live.map(f => f.layer))) restartLayer(st, l);
     return live.length;
+}
+
+/** Locked fates the Architect says can no longer come true and the player has not answered yet. */
+export function stuckFates(st) {
+    return (st?.fates ?? []).filter(f => f.status === 'locked' && f.stuck && !f.stuck.seen);
+}
+
+/**
+ * Let go of a locked truth the story can no longer reach: the fate joins the archive, the notebook
+ * of its layer (this act's, for an act) goes with it, and the layer starts over from where the story is.
+ */
+export function releaseFate(st, id, at) {
+    const f = st.fates.find(x => x.id === id && x.status === 'locked');
+    if (!f) return false;
+    const mine = sec => sec.layer === f.layer && (f.layer !== 'arc' || (sec.arc ?? st.arc.index) === (f.arc ?? st.arc.index));
+    f.secrets = (st.secrets ?? []).filter(mine);
+    st.secrets = (st.secrets ?? []).filter(sec => !mine(sec));
+    delete f.stuck;
+    f.released = true;
+    pruneFate(st, f, at, 'ความจริงที่ล็อกไว้ไปต่อไม่ได้แล้ว (ผู้เล่นปลดล็อก)');
+    restartLayer(st, f.layer);
+    st.history.push({ at, event: 'released', fate: f.id });
+    return true;
 }
 
 /** Fates locked at or after this chat length are unlocked (the chat was rewound before the lock). */
@@ -857,6 +904,7 @@ export function unlockFate(st, id) {
     if (!f) return false;
     f.status = 'alive';
     f.lockedAt = null;
+    delete f.stuck;
     return true;
 }
 

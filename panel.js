@@ -6,7 +6,7 @@
 
 import {
     SIZES, SIZE_IDS, sizeOf, PHASES, phaseIndex, phaseInfo, progressOf, stats, liveSeeds, layers, alive, lockedFate,
-    lockedPastChat, unlockFate, cutThreads, newCycle, addSeeds, SEED_KINDS, normKind, TROPES, TROPE_CATEGORIES, MOODS,
+    lockedPastChat, unlockFate, stuckFates, releaseFate, cutThreads, newCycle, addSeeds, SEED_KINDS, normKind, TROPES, TROPE_CATEGORIES, MOODS,
     newState, activeSecrets, INTENSITY, INTENSITY_IDS, TONES,
     SHAPES, SHAPE_IDS, CANON, PROTECT_RULES, normProtected,
     TENSION_KINDS, mergeTensions, tensionView,
@@ -285,6 +285,8 @@ function renderHome(st) {
     const banners = [];
     const relock = lockedPastChat(st, c);
     if (relock.length) banners.push(`<div class="ouro-banner">${icon('fa-clock-rotate-left')} <span>แชทถูกย้อนกลับไปก่อนจุดที่ล็อกชะตา</span><button class="ouro-btn ouro-small" data-act="unlock">ปลดล็อกชะตา</button></div>`);
+    // the Architect thinks a locked truth can no longer come true; never says what it was
+    else for (const f of stuckFates(st)) banners.push(`<div class="ouro-banner">${icon('fa-link-slash')} <span>เรื่องแหวกไปไกล ผู้ทอชะตาเห็นว่าความจริงที่ล็อกไว้${layerLabel[f.layer] ? `ของ${layerLabel[f.layer]}` : ''}อาจไปต่อไม่ได้แล้ว ปลดล็อกแล้วทอใหม่จากตรงนี้ หรือเก็บไว้ให้เรื่องหาทางกลับไปเอง</span>${confirmBtn('release', 'ปลดล็อกแล้วทอใหม่', 'ouro-small', `data-id="${esc(f.id)}"`)}<button class="ouro-btn ouro-small" data-act="release-keep" data-id="${esc(f.id)}">เก็บไว้</button></div>`);
     if (st.ended) banners.push(`<div class="ouro-banner">${icon('fa-flag-checkered')} <span>ปิดเรื่องแล้ว · บันทึกลับหยุดส่ง</span><button class="ouro-btn ouro-small" data-act="reopen">เปิดเรื่องต่อ</button>${confirmBtn('cycle', 'เริ่มภาคใหม่', 'ouro-small')}</div>`);
     else if (prog.done) banners.push(`<div class="ouro-banner">${icon('fa-flag')} <span>ถึงความยาวที่วางไว้แล้ว จะปิดเรื่อง หรือเริ่มภาคใหม่ต่อ</span>${confirmBtn('end', 'ปิดเรื่อง', 'ouro-small')}${confirmBtn('cycle', 'เริ่มภาคใหม่', 'ouro-small')}</div>`);
     if (!host.settings().enabled) banners.push(`<div class="ouro-banner">${icon('fa-power-off')} <span>Ouroboros ปิดอยู่ใน Extensions · ไม่เก็บปม ไม่ส่งบันทึกลับ</span></div>`);
@@ -413,6 +415,7 @@ function fateCard(f) {
     if (f.peek >= 1) parts.push(`<p class="ouro-scent">${esc(f.scent || '—')}</p>`);
     if (f.peek >= 2) parts.push(`<p class="ouro-shadow">${esc(f.shadow || '—')}</p>`);
     if (f.peek >= 3) parts.push(fullFate(f), notebookHtml(f));
+    if (f.peek >= 3 && f.stuck) parts.push(`<p class="ouro-meta">${icon('fa-link-slash')} ผู้ทอชะตาเห็นว่าไปต่อไม่ได้แล้ว${f.stuck.reason ? `: ${esc(f.stuck.reason)}` : ''}</p>`);
     const badge = f.status === 'locked' ? `<span class="ouro-badge is-lock">${icon('fa-lock')} ล็อกแล้ว</span>` : '';
     return `<article class="ouro-fate"><header><b>ชะตา ${esc(f.id)}</b>${badge}</header>${parts.join('')}${peekButtons(f.peek ?? 0, 'peek', f.id)}</article>`;
 }
@@ -649,6 +652,14 @@ function handle(act, btn) {
             return;
         }
         case 'unlock': for (const f of lockedPastChat(st, c)) unlockFate(st, f.id); return done();
+        case 'release': {
+            if (!releaseFate(st, id, c.length)) return;
+            done();
+            host.weave('cut');
+            toastr.info('ปลดล็อกแล้ว กำลังทอชะตาใหม่จากเรื่องตอนนี้', 'Ouroboros', { timeOut: 2500 });
+            return;
+        }
+        case 'release-keep': { const f = st.fates.find(x => x.id === id); if (f?.stuck) f.stuck.seen = true; return done(); }
         case 'end': st.ended = true; return done();
         case 'reopen': st.ended = false; return done();
         case 'cycle': newCycle(st, c); done(); host.weave('birth'); return;
