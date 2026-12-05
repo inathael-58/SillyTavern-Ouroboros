@@ -14,7 +14,7 @@ import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressO
 
 const MODULE = 'ouroboros';
 const LOG = '[Ouroboros]';
-const VERSION = '0.7.5'; // ให้ตรงกับ manifest.json เสมอ
+const VERSION = '0.7.6'; // ให้ตรงกับ manifest.json เสมอ
 const BASE_URL = new URL('.', import.meta.url);
 const FILES = ['index.js', 'lib.js', 'engine.js', 'panel.js', 'ai.js', 'diag.js', 'launcher.js', 'theme-palette.js', 'style.css', 'manifest.json'];
 
@@ -30,7 +30,7 @@ const DEFAULTS = {
     role: ROLE.SYSTEM,
     template: DEFAULT_TEMPLATE,
     architectBudget: 6000,  // token ของเนื้อเรื่องล่าสุดที่ส่งให้ผู้ทอชะตา (ประมาณ)
-    architectMaxTokens: 4000,   // room for thinking models; a cap, not what is spent
+    architectMaxTokens: 8000,   // room for thinking models and long Thai answers; a cap, not what is spent
     scoutMaxTokens: 2000,
     timeoutSec: 300,        // thinking models (DeepSeek v4 pro) can think for minutes on a long chat
     leakAction: 'warn',     // warn | swipe | off
@@ -57,6 +57,11 @@ function settings() {
         if (Number(s.scoutMaxTokens) === 600) s.scoutMaxTokens = DEFAULTS.scoutMaxTokens;
         if (Number(s.architectMaxTokens) === 2500) s.architectMaxTokens = DEFAULTS.architectMaxTokens;
         s.capsRaised = true;
+    }
+    // 0.7.6: 4000 tokens cut the weaver's long Thai JSON off mid-way; raise the untouched default
+    if (!s.archCapRaised) {
+        if (Number(s.architectMaxTokens) === 4000) s.architectMaxTokens = DEFAULTS.architectMaxTokens;
+        s.archCapRaised = true;
     }
     // 0.7.3: 120 s cut DeepSeek v4 pro off mid-thought on a long chat; raise the untouched default
     if (!s.timeoutRaised) {

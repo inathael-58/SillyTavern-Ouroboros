@@ -4,7 +4,7 @@
  * profile id. If the profile is gone, it falls back to 'main'.
  */
 
-import { looksLikeRefusal, apiErrorText } from './lib.js';
+import { looksLikeRefusal, apiErrorText, jsonLooksCut } from './lib.js';
 
 const ctx = () => SillyTavern.getContext();
 const LOG = '[Ouroboros]';
@@ -110,13 +110,19 @@ export async function ask({ role = 'other', source, backup = '', system, user, m
                 }
                 if (!out.trim()) throw Object.assign(new Error('ได้คำตอบว่าง (โควต้าหมด โดน filter หรือโมเดลคิดจนหมดโควต้าคำตอบ ถ้าเป็นโมเดลที่คิดก่อนตอบ ลองเพิ่ม "คำตอบสูงสุด" ในหน้าตั้งค่า)'), { skip: true });
                 if (looksLikeRefusal(out)) throw Object.assign(new Error('โมเดลปฏิเสธ (กำแพงศีลธรรมของโมเดล)'), { skip: true });
-                const value = accept(out);
+                let value;
+                try { value = accept(out); } catch (bad) {
+                    if (!jsonLooksCut(out) || budget >= 16000) throw bad;
+                    // the answer ran out of room before its JSON closed: same API, twice the room
+                    budget = Math.min(budget * 2, 16000);
+                    throw new Error(`คำตอบยาวจนถูกตัดกลาง (ลองใหม่ด้วย ${budget} token) · ถ้าเป็นบ่อย เพิ่ม "คำตอบสูงสุด" ในหน้าตั้งค่า`);
+                }
                 countUsage(role, inChars, out.length, false);
                 return { value, label, ms: Date.now() - t0, usedBackup: i > 0 };
             } catch (e) {
                 countUsage(role, inChars, out.length, true);
                 if (signal?.aborted) throw new Error('หยุดแล้ว');
-                console.warn(LOG, `${label} attempt ${attempt + 1} failed`, e);
+                console.warn(LOG, `${label} attempt ${attempt + 1} failed`, e, out ? `answer (${out.length} chars): ${out.slice(0, 300)} … ${out.slice(-200)}` : '');
                 if (attempt === 1 || e.timeout || (e.skip && chain.length > i + 1)) { errors.push(`${label}: ${apiErrorText(e)}`); break; }
             }
         }

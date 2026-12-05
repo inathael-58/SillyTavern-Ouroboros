@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
     newState, normalizeState, progressOf, phaseAt, spawnRoom, applyArchitect, addSeeds, paySeeds, liveSeeds,
     trimToChat, cutThreads, lockedPastChat, unlockFate, stuckFates, releaseFate, advanceArc, newCycle, buildInjection, pickFocus,
-    parseJsonLoose, cleanMessage, recentTranscript, pickSecretTropes, stats, nextFateId, lockIfDue,
+    parseJsonLoose, jsonLooksCut, cleanMessage, recentTranscript, pickSecretTropes, stats, nextFateId, lockIfDue,
     carryState, secretsByTiming, backfillPlan, backfillUntil, backfillRef,
     mergeSecrets, applyScoutSecrets, activeSecrets, secretView,
     tonesFor, sameToneBirth, looksLikeRefusal, intensityOf,
@@ -369,6 +369,24 @@ test('parseJsonLoose handles fences, prose, trailing commas and think blocks', (
     assert.deepEqual(parseJsonLoose('```json\n{"a":1,}\n```'), { a: 1 });
     assert.deepEqual(parseJsonLoose('<think>{"no":1}</think>Sure! {"a":[1,2,],"b":“x”}'), { a: [1, 2], b: 'x' });
     assert.equal(parseJsonLoose('no json here'), null);
+});
+
+test('parseJsonLoose mends quotes, line breaks and leaked thinking', () => {
+    assert.deepEqual(parseJsonLoose('{"truth":"เขาพูดว่า "ไม่" แล้วเดินไป","b":1}'), { truth: 'เขาพูดว่า "ไม่" แล้วเดินไป', b: 1 });
+    assert.deepEqual(parseJsonLoose('{"truth":"บรรทัดแรก\nบรรทัดสอง"}'.replace('\\n', '\n')), { truth: 'บรรทัดแรก\nบรรทัดสอง' });
+    assert.deepEqual(parseJsonLoose('{"t":"เธอว่า “รอก่อน”"}'), { t: 'เธอว่า “รอก่อน”' }, 'smart quotes inside text are kept');
+    assert.deepEqual(parseJsonLoose('let me think {"x":1} ok</think>\n{"a":2}'), { a: 2 });
+    assert.deepEqual(parseJsonLoose('{"a":1} and also {"b":2}'), { a: 1 });
+});
+
+test('parseJsonLoose keeps what came before an answer was cut off', () => {
+    const cut = '```json\n{"fates":[{"id":"A","truth":"จริง"},{"id":"B","truth":"ครึ่งประ';
+    assert.ok(jsonLooksCut(cut));
+    assert.deepEqual(parseJsonLoose(cut), { fates: [{ id: 'A', truth: 'จริง' }] });
+    assert.deepEqual(parseJsonLoose('{"fates":[{"id":"A"}],"beat":"ไป'), { fates: [{ id: 'A' }] });
+    assert.deepEqual(parseJsonLoose('{"fates":['), { fates: [] });
+    assert.ok(!jsonLooksCut('{"a":1}'));
+    assert.ok(!jsonLooksCut('no json'));
 });
 
 test('cleanMessage and recentTranscript strip markup and respect the budget', () => {
