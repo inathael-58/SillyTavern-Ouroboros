@@ -4,6 +4,8 @@
 // Quick Dock can take it into its tray: stable id #ouro_launcher, and data-state
 // ("busy" while a job runs, "attention" after a failure) lights the dock's status dot.
 
+import { ouroMark } from './icon.js';
+
 export const LAUNCH_POS_DEFAULT = Object.freeze({ x: 1, y: 0.62, edge: 'right' });
 
 /** @type {{settings:()=>any, save:()=>void, open:()=>void, state:()=>string, title:()=>string}} */
@@ -64,7 +66,7 @@ export function renderLauncher() {
     el.className = 'ouro-launch';
     el.setAttribute('role', 'button');
     el.tabIndex = 0;
-    el.innerHTML = '<i class="fa-solid fa-infinity" aria-hidden="true"></i>';
+    el.innerHTML = ouroMark();
     document.body.append(el);
     el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); host.open(); } });
     el.addEventListener('contextmenu', e => e.preventDefault());

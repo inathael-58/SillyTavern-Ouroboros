@@ -77,7 +77,12 @@
     padding-top: max(10px, env(safe-area-inset-top));
     border-bottom: 1px solid var(--ouro-line);
 }
-.ouro-logo { color: var(--ouro-accent); font-size: 1.3em; }
+.ouro-logo { color: var(--ouro-accent); font-size: 1.6em; display: inline-flex; }
+
+/* the snake mark (icon.js): sits in text like a Font Awesome glyph */
+.ouro-mark { display: inline-block; width: 1em; height: 1em; vertical-align: -0.15em; flex: none; }
+.ouro-wand-ic { display: inline-flex; align-items: center; justify-content: center; }
+.ouro-wand-ic .ouro-mark { width: 1.2em; height: 1.2em; }
 .ouro-title { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
 .ouro-title small { color: var(--ouro-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -242,6 +247,9 @@
 .ouro-seg-arc { fill: none; stroke: var(--ouro-line); stroke-width: 9; stroke-linecap: round; }
 .ouro-seg-arc.is-past { stroke: var(--ouro-accent); opacity: 0.55; }
 .ouro-seg-arc.is-now { stroke: var(--ouro-accent); }
+.ouro-ring-head { fill: var(--ouro-line); }
+.ouro-ring-head.is-past { fill: var(--ouro-accent); opacity: 0.55; }
+.ouro-ring-head.is-now { fill: var(--ouro-accent); }
 .ouro-ring-phase { fill: var(--ouro-fg); font-size: 14px; font-weight: bold; text-anchor: middle; }
 .ouro-ring-pct { fill: var(--ouro-muted); font-size: 12px; text-anchor: middle; }
 .ouro-stats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -371,7 +379,8 @@ body.reduced-motion #ouro_overlay .is-busy .fa-spin { animation-duration: 2.4s !
 }
 #ouro_launcher:active { scale: 0.96; }
 #ouro_launcher.ouro-dragging { transition: none; cursor: grabbing; scale: 1.08; }
-#ouro_launcher[data-state="busy"] i { animation: ouro-spin 1.6s linear infinite; } /* loops only while a job runs */
+#ouro_launcher .ouro-mark { width: 26px; height: 26px; }
+#ouro_launcher[data-state="busy"] .ouro-mark { animation: ouro-spin 2.4s linear infinite; } /* the snake chases its tail only while a job runs */
 #ouro_launcher[data-state="attention"]::after {
     content: '';
     position: absolute;
@@ -383,8 +392,8 @@ body.reduced-motion #ouro_overlay .is-busy .fa-spin { animation-duration: 2.4s !
     background: var(--ouro-p-danger, var(--SmartThemeQuoteColor));
 }
 @keyframes ouro-spin { to { rotate: 360deg; } }
-body.reduced-motion #ouro_launcher[data-state="busy"] i { animation-duration: 3.2s; }
-@media (prefers-reduced-motion: reduce) { #ouro_launcher[data-state="busy"] i { animation-duration: 3.2s; } }
+body.reduced-motion #ouro_launcher[data-state="busy"] .ouro-mark { animation-duration: 4.8s; }
+@media (prefers-reduced-motion: reduce) { #ouro_launcher[data-state="busy"] .ouro-mark { animation-duration: 4.8s; } }
 
 /* the author's notebook inside a fully peeked, locked fate */
 .ouro-notebook { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--ouro-line); }
