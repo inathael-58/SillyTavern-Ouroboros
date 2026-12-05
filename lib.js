@@ -272,6 +272,7 @@ export function apiErrorText(e) {
         [/overload|\b503\b|server busy/i, 'เซิร์ฟเวอร์ผู้ให้บริการไม่ว่าง ลองใหม่อีกครั้ง'],
         [/max_tokens|maximum context|context length|too long/i, 'ข้อความยาวเกินหรือ "คำตอบสูงสุด" เกินที่โมเดลรับได้ ลองลด "เนื้อเรื่องที่ส่งให้ผู้ทอชะตา" หรือ "คำตอบสูงสุด" ในหน้าตั้งค่า'],
         [/ไม่ตอบภายใน \d+ วินาที/, 'โมเดลที่คิดก่อนตอบ เช่น DeepSeek v4 pro อาจคิดนานหลายนาทีเมื่อแชทยาว: เพิ่ม "รอคำตอบนานสุด" ในหน้าตั้งค่า > ขั้นสูง หรือใช้โมเดลที่เร็วกว่าเป็นผู้ทอชะตา/สำรอง · ระหว่างรออย่าสลับแอปหรือล็อกจอนาน'],
+        [/ตอบไม่เป็น JSON/, 'โมเดลตอบเป็นข้อความธรรมดาแทน JSON: กด "ลองใหม่" ได้เลย ถ้าเป็นซ้ำ ดู preset ของ profile นี้ว่ามีคำสั่งให้เขียนเป็นนิยายเสมอหรือไม่ หรือใช้โมเดลอื่นเป็นผู้ทอชะตา/สำรอง'],
         [/failed to fetch|networkerror|load failed/i, 'ต่อเซิร์ฟเวอร์ ST ไม่ได้ (เน็ตหลุดหรือ ST ปิดอยู่)'],
     ];
     const hint = hints.find(([re]) => re.test(detail))?.[1];
@@ -1095,18 +1096,86 @@ export function scoutBudget(chat, targets, min = 6000, max = 32000) {
     return Math.max(min, Math.min(max, need));
 }
 
-/** Parse JSON from a model answer: fences, prose around it, trailing commas, smart quotes. */
-export function parseJsonLoose(text) {
+/**
+ * Walk one JSON value from the start of `t` and mend what models get wrong: raw line breaks and
+ * unescaped quotes inside strings, trailing commas, and an answer cut off mid-way (the unfinished
+ * last item of a list is dropped whole and the open brackets are closed). Stops at the end of the first value, so
+ * prose after it is ignored. Returns the mended text and whether it had to be cut.
+ */
+function mendJson(t) {
+    let out = '';
+    const stack = [];
+    let inStr = false;
+    const cuts = []; // places a cut-off answer can end cleanly: { len, close }
+    const safe = () => { cuts.push({ len: out.length, close: stack.join('') }); };
+    for (let i = 0; i < t.length; i++) {
+        const c = t[i];
+        if (inStr) {
+            if (c === '\\') { out += c + (t[i + 1] ?? ''); i++; continue; }
+            if (c === '"') {
+                const next = t.slice(i + 1).match(/^\s*(.?)/)[1];
+                if (next === '' || ',:}]'.includes(next)) { inStr = false; out += c; }
+                else out += '\\"'; // a quote inside the text (dialogue), not the end of the string
+                continue;
+            }
+            if (c === '\n') out += '\\n';
+            else if (c === '\r') out += '\\r';
+            else if (c === '\t') out += '\\t';
+            else if (c < ' ') out += ' ';
+            else out += c;
+            continue;
+        }
+        if (c === '"') { inStr = true; out += c; continue; }
+        if (c === '{' || c === '[') { stack.push(c === '{' ? '}' : ']'); out += c; safe(); continue; }
+        if (c === '}' || c === ']') {
+            out = out.replace(/,\s*$/, '');
+            stack.pop();
+            out += c;
+            if (!stack.length) return { text: out, cut: false };
+            safe();
+            continue;
+        }
+        if (c === ',') { safe(); out += c; continue; }
+        out += c;
+    }
+    // an object inside a list is kept whole or dropped (a fate with half its fields is worse than none);
+    // only the outer object may lose its last fields
+    const cut = cuts.reverse().find(x => !/\].*\}/.test(x.close));
+    if (!cut) return { text: out, cut: true };
+    return { text: out.slice(0, cut.len).replace(/[,\s]+$/, '') + [...cut.close].reverse().join(''), cut: true };
+}
+
+/** True when a model answer starts a JSON object but never finishes it (it ran out of answer room). */
+export function jsonLooksCut(text) {
+    const t = stripThinking(text);
+    const a = t.indexOf('{');
+    return a >= 0 && mendJson(t.slice(a)).cut;
+}
+
+function stripThinking(text) {
     let t = String(text ?? '').trim();
     t = t.replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, '').trim();
+    // reasoning that leaked into the answer with only its closing tag
+    const close = t.search(/<\/(think|thinking|reasoning)>/i);
+    if (close >= 0) t = t.slice(t.indexOf('>', close) + 1).trim();
+    return t;
+}
+
+/** Parse JSON from a model answer: fences, prose around it, think blocks, trailing commas, smart quotes,
+ * raw line breaks and quotes inside strings, and an answer cut off before its end. */
+export function parseJsonLoose(text) {
+    let t = stripThinking(text);
     const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fence) t = fence[1].trim();
+    if (fence && fence[1].includes('{')) t = fence[1].trim();
     const a = t.indexOf('{');
+    if (a < 0) return null;
     const b = t.lastIndexOf('}');
-    if (a < 0 || b <= a) return null;
-    t = t.slice(a, b + 1);
-    try { return JSON.parse(t); } catch { /* try repairs */ }
-    try { return JSON.parse(t.replace(/,\s*([}\]])/g, '$1').replace(/[“”]/g, '"')); } catch { return null; }
+    if (b > a) try { return JSON.parse(t.slice(a, b + 1)); } catch { /* try repairs */ }
+    const tries = [t.slice(a), t.slice(a).replace(/[“”]/g, '"')];
+    for (const x of tries) {
+        try { return JSON.parse(mendJson(x).text); } catch { /* next */ }
+    }
+    return null;
 }
 
 /** Counts for the spoiler-free home screen. */
