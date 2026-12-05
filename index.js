@@ -9,11 +9,12 @@ import { initPanel, openPanel, closePanel, render as renderPanel, OVERLAY_ID } f
 import { profiles, sourceLabel, usageToday } from './ai.js';
 import { initLauncher, renderLauncher, updateLauncher, resetLauncherPos, LAUNCH_POS_DEFAULT } from './launcher.js';
 import { diag, runDiagnostics } from './diag.js';
+import { ouroMark } from './icon.js';
 import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressOf, stats, sizeOf, phaseInfo, carryState } from './lib.js';
 
 const MODULE = 'ouroboros';
 const LOG = '[Ouroboros]';
-const VERSION = '0.7.4'; // ให้ตรงกับ manifest.json เสมอ
+const VERSION = '0.7.5'; // ให้ตรงกับ manifest.json เสมอ
 const BASE_URL = new URL('.', import.meta.url);
 const FILES = ['index.js', 'lib.js', 'engine.js', 'panel.js', 'ai.js', 'diag.js', 'launcher.js', 'theme-palette.js', 'style.css', 'manifest.json'];
 
@@ -264,12 +265,12 @@ function mountSettings() {
 <div id="ouro_settings" class="ouro-settings">
   <div class="inline-drawer">
     <div class="inline-drawer-toggle inline-drawer-header">
-      <b><i class="fa-solid fa-infinity"></i> Ouroboros <small class="ouro-ver">v${VERSION}</small></b>
+      <b>${ouroMark()} Ouroboros <small class="ouro-ver">v${VERSION}</small></b>
       <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
     </div>
     <div class="inline-drawer-content">
       <label class="checkbox_label"><input type="checkbox" id="ouro_enabled" ${s.enabled ? 'checked' : ''}><span>เปิดใช้ (เก็บปม ทอชะตา ส่งบันทึกลับ)</span></label>
-      <div class="ouro-set-actions"><button class="menu_button" id="ouro_open"><i class="fa-solid fa-infinity"></i> เปิดแผง</button></div>
+      <div class="ouro-set-actions"><button class="menu_button" id="ouro_open">${ouroMark()} เปิดแผง</button></div>
 
       <h5>โมเดล</h5>
       <div class="ouro-set-row"><span>ผู้เก็บปม</span><select id="ouro_scout_src" class="text_pole"></select></div>
@@ -405,7 +406,7 @@ function updateSettingsStatus() {
 
 function mountWand() {
     const item = $(`<div id="ouro_wand" class="list-group-item flex-container flexGap5 interactable" tabindex="0" role="listitem">
-  <div class="fa-solid fa-infinity extensionsMenuExtensionButton"></div><span>Ouroboros</span></div>`);
+  <div class="extensionsMenuExtensionButton ouro-wand-ic">${ouroMark()}</div><span>Ouroboros</span></div>`);
     item.on('click', () => openPanel());
     $('#extensionsMenu').append(item);
 }

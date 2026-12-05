@@ -11,6 +11,7 @@ import {
     SHAPES, SHAPE_IDS, CANON, PROTECT_RULES, normProtected,
     TENSION_KINDS, mergeTensions, tensionView,
 } from './lib.js';
+import { ouroMark, headPath, mouthAhead } from './icon.js';
 
 const ctx = () => SillyTavern.getContext();
 export const OVERLAY_ID = 'ouro_overlay';
@@ -42,7 +43,7 @@ function root() {
 <div class="ouro-backdrop" data-act="backdrop"></div>
 <div class="ouro-frame">
   <header class="ouro-head">
-    <span class="ouro-logo">${icon('fa-infinity')}</span>
+    <span class="ouro-logo">${ouroMark()}</span>
     <div class="ouro-title"><b>Ouroboros</b><small data-ref="who"></small></div>
     <button class="ouro-icon-btn" data-act="close" title="ปิด" aria-label="ปิด">${icon('fa-xmark')}</button>
   </header>
@@ -122,8 +123,8 @@ function whoName() {
 }
 
 function renderTabs() {
-    const t = [['home', 'fa-circle-notch', 'หน้าหลัก'], ['seeds', 'fa-seedling', 'ปม'], ['fates', 'fa-eye', 'ชะตา'], ['archive', 'fa-box-archive', 'คลัง']];
-    return t.map(([id, ic, label]) => `<button class="ouro-tab ${ui.tab === id ? 'is-on' : ''}" data-act="tab" data-tab="${id}">${icon(ic)}<span>${label}</span></button>`).join('');
+    const t = [['home', null, 'หน้าหลัก'], ['seeds', 'fa-seedling', 'ปม'], ['fates', 'fa-eye', 'ชะตา'], ['archive', 'fa-box-archive', 'คลัง']];
+    return t.map(([id, ic, label]) => `<button class="ouro-tab ${ui.tab === id ? 'is-on' : ''}" data-act="tab" data-tab="${id}">${ic ? icon(ic) : ouroMark()}<span>${label}</span></button>`).join('');
 }
 
 const empty = (ic, title, text, btn = '') => `<div class="ouro-empty">${icon(ic, 'ouro-empty-ic')}<b>${esc(title)}</b><p>${esc(text)}</p>${btn}</div>`;
@@ -141,7 +142,7 @@ function renderSetup() {
     const custom = d.tropes.filter(t => !Object.values(TROPES).flat().includes(t));
     return `
 <section class="ouro-card">
-  <h3>${icon('fa-infinity')} วางชะตาให้เรื่องนี้</h3>
+  <h3>${ouroMark()} วางชะตาให้เรื่องนี้</h3>
   <p class="ouro-hint">ระบบจะเก็บปมที่เรื่องปูไว้ และวางชะตาลับหลายทางพร้อมกัน แล้วค่อยเลือกทางที่เข้ากับเรื่องจริงที่สุด คุณจะเห็นแค่ตัวเลข ไม่เห็นเนื้อหา เว้นแต่จะแอบดูเอง</p>
 </section>
 <section class="ouro-card">
@@ -237,6 +238,10 @@ function aiHint() {
 // ---------------------------------------------------------------- home
 
 const RING_R = 52;
+const RING_W = 9; // .ouro-seg-arc stroke-width
+// the ring is the snake: the end of the last phase is its head, biting the start of the first
+const RING_K = RING_W / 3.4;
+const RING_HEAD_AT = -89 - mouthAhead(RING_R, RING_K);
 function ring(st, prog) {
     const idx = phaseIndex(prog.phase);
     const n = PHASES.length;
@@ -252,7 +257,9 @@ function ring(st, prog) {
     }).join('');
     const size = sizeOf(st.size);
     const pct = Math.round(Math.min(1, size.arcs ? prog.arc : prog.main) * 100);
-    return `<svg class="ouro-ring" viewBox="0 0 120 120" role="img" aria-label="ช่วงเรื่อง ${phaseInfo(prog.phase).label}">${segs}
+    const headCls = idx > n - 1 ? 'is-past' : idx === n - 1 ? 'is-now' : '';
+    const head = `<path class="ouro-ring-head ${headCls}" fill-rule="evenodd" d="${headPath({ cx: 60, cy: 60, r: RING_R, at: RING_HEAD_AT, k: RING_K })}"/>`;
+    return `<svg class="ouro-ring" viewBox="0 0 120 120" role="img" aria-label="ช่วงเรื่อง ${phaseInfo(prog.phase).label}">${segs}${head}
 <text x="60" y="58" class="ouro-ring-phase">${esc(phaseInfo(prog.phase).label)}</text>
 <text x="60" y="76" class="ouro-ring-pct">${pct}%</text></svg>`;
 }
