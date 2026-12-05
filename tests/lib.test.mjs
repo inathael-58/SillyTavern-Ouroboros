@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     newState, normalizeState, progressOf, phaseAt, spawnRoom, applyArchitect, addSeeds, paySeeds, liveSeeds,
-    trimToChat, cutThreads, lockedPastChat, unlockFate, advanceArc, newCycle, buildInjection, pickFocus,
+    trimToChat, cutThreads, lockedPastChat, unlockFate, stuckFates, releaseFate, advanceArc, newCycle, buildInjection, pickFocus,
     parseJsonLoose, cleanMessage, recentTranscript, pickSecretTropes, stats, nextFateId, lockIfDue,
     carryState, secretsByTiming, backfillPlan, backfillUntil, backfillRef,
     mergeSecrets, applyScoutSecrets, activeSecrets, secretView,
@@ -79,7 +79,7 @@ test('Architect creates fates up to the size limit, then no more after the spawn
     assert.equal(spawnRoom(st, late, 'main'), 0, 'past 45% no new fates while others live');
 });
 
-test('a contradicted fate is pruned, its only seeds become red herrings, the last fate is never pruned', () => {
+test('a contradicted fate is pruned, its only seeds become red herrings', () => {
     const st = newState({ size: 'short' });
     const chat = chatOf(6);
     const prog = progressOf(st, chat);
@@ -92,8 +92,9 @@ test('a contradicted fate is pruned, its only seeds become red herrings, the las
     assert.equal(st.fates[1].pruneReason, 'ยายตายแล้ว');
     assert.equal(st.seeds[1].herring, true);
     assert.equal(st.seeds[0].herring, false);
-    applyArchitect(st, { fates: [{ id: 'A', contradicted: true }] }, { at: 9, prog });
-    assert.equal(st.fates[0].status, 'alive', 'the last living fate stays');
+    const r = applyArchitect(st, { fates: [{ id: 'A', contradicted: true }] }, { at: 9, prog });
+    assert.equal(st.fates[0].status, 'pruned', 'the last one goes too when the story truly left it behind');
+    assert.deepEqual(r.restarted, ['main']);
 });
 
 test('low scores twice in a row prune a fate', () => {
@@ -151,6 +152,113 @@ test('a lock made after the current chat length can be undone', () => {
     assert.equal(past.length, 1);
     assert.ok(unlockFate(st, past[0].id));
     assert.equal(st.fates.filter(f => f.status === 'alive').length, 1);
+});
+
+// ---------------------------------------------------------------- the player leaves the planned road
+
+test('the last fate of a layer is pruned when the story contradicts it, and the layer starts over', () => {
+    const st = newState({ size: 'medium' });
+    applyArchitect(st, { fates: [fate('a'), fate('b')] }, { at: 4, prog: progressOf(st, chatOf(4)) });
+    const prog = progressOf(st, chatOf(80)); // 80/150 > 45%: no room for new fates normally
+    // the player left every road at once: all living fates are contradicted in one pass
+    const r = applyArchitect(st, { fates: [{ id: 'A', score: 10, contradicted: true }, { id: 'B', score: 10, contradicted: true, reason: 'ผู้เล่นหนีออกจากเมือง' }] }, { at: 80, prog });
+    assert.deepEqual(r.pruned, ['A', 'B']);
+    assert.deepEqual(r.restarted, ['main']);
+    assert.deepEqual(r.locked, []);
+    assert.equal(st.fates[1].pruneReason, 'ผู้เล่นหนีออกจากเมือง');
+    assert.equal(st.cutPending, true);
+    assert.equal(spawnRoom(st, prog, 'main'), 3, 'a fresh set may be born past the spawn window');
+});
+
+test('a low score alone never prunes the last fate', () => {
+    const st = newState({ size: 'medium' });
+    applyArchitect(st, { fates: [fate('a')] }, { at: 4, prog: progressOf(st, chatOf(4)) });
+    const prog = progressOf(st, chatOf(10));
+    applyArchitect(st, { fates: [{ id: 'A', score: 5 }] }, { at: 8, prog });
+    applyArchitect(st, { fates: [{ id: 'A', score: 5 }] }, { at: 10, prog });
+    assert.equal(st.fates[0].status, 'alive');
+    assert.equal(st.cutPending, false);
+});
+
+test('a layer that started over waits one scoring pass before its new truth locks', () => {
+    const st = newState({ size: 'short' });
+    applyArchitect(st, { fates: [fate('a')] }, { at: 4, prog: progressOf(st, chatOf(4)) });
+    const prog = progressOf(st, chatOf(28)); // 28/60: past the spawn window, before the 50% lock point
+    applyArchitect(st, { fates: [{ id: 'A', contradicted: true }] }, { at: 28, prog });
+    assert.equal(st.lockHold.main, true);
+    // the fresh set is born past the lock point: nothing locks on the pass that wrote it
+    const late = progressOf(st, chatOf(32));
+    let r = applyArchitect(st, { fates: [fate('x', { score: 30 }), fate('y', { score: 70 })] }, { at: 32, prog: late });
+    assert.deepEqual(r.added, ['B', 'C']);
+    assert.deepEqual(r.locked, []);
+    assert.equal(st.cutPending, false);
+    // scored once: now the best one locks
+    r = applyArchitect(st, { fates: [{ id: 'B', score: 20 }, { id: 'C', score: 90 }] }, { at: 32, prog: late });
+    assert.deepEqual(r.locked, ['C']);
+    assert.equal(st.lockHold.main, undefined);
+});
+
+test('a single fresh fate is not locked as the last one standing before it is scored', () => {
+    const st = newState({ size: 'medium' });
+    applyArchitect(st, { fates: [fate('a'), fate('b'), fate('c')] }, { at: 4, prog: progressOf(st, chatOf(4)) });
+    const prog = progressOf(st, chatOf(80));
+    cutThreads(st, 80);
+    assert.equal(st.lockHold.main, true);
+    const r = applyArchitect(st, { fates: [fate('x')] }, { at: 81, prog });
+    assert.deepEqual(r.locked, []);
+    assert.equal(st.fates.at(-1).status, 'alive');
+});
+
+test('a locked fate the Architect calls unreachable is flagged for the player, not dropped', () => {
+    const st = newState({ size: 'short' });
+    applyArchitect(st, { fates: [fate('a', { score: 40 }), fate('b', { score: 80 })] }, { at: 4, prog: progressOf(st, chatOf(4)) });
+    const prog = progressOf(st, chatOf(31));
+    applyArchitect(st, { fates: [] }, { at: 31, prog });
+    const B = st.fates[1];
+    assert.equal(B.status, 'locked');
+    let r = applyArchitect(st, { fates: [{ id: 'B', unreachable: false }] }, { at: 33, prog });
+    assert.equal(r.stuck, undefined);
+    r = applyArchitect(st, { fates: [{ id: 'B', unreachable: true, contradicted: true, reason: 'คนร้ายตายไปแล้ว' }] }, { at: 35, prog });
+    assert.deepEqual(r.stuck, ['B']);
+    assert.equal(B.status, 'locked', 'contradicted never touches a locked fate');
+    assert.equal(B.stuck.reason, 'คนร้ายตายไปแล้ว');
+    assert.deepEqual(stuckFates(st).map(f => f.id), ['B']);
+    // the player keeps it: the flag stays quiet while it is still stuck
+    B.stuck.seen = true;
+    r = applyArchitect(st, { fates: [{ id: 'B', unreachable: true }] }, { at: 37, prog });
+    assert.equal(r.stuck, undefined);
+    assert.equal(stuckFates(st).length, 0);
+    // the story found its way back, then lost it again: asked anew
+    applyArchitect(st, { fates: [{ id: 'B', unreachable: false }] }, { at: 39, prog });
+    assert.equal(B.stuck, undefined);
+    r = applyArchitect(st, { fates: [{ id: 'B', unreachable: true }] }, { at: 41, prog });
+    assert.deepEqual(r.stuck, ['B']);
+    // rewinding before the lock clears it too
+    unlockFate(st, 'B');
+    assert.equal(B.stuck, undefined);
+});
+
+test('releasing a locked fate archives it with its notebook and lets a fresh truth in', () => {
+    const st = newState({ size: 'short' });
+    applyArchitect(st, { fates: [fate('a', { score: 40 }), fate('b', { score: 80 })] }, { at: 4, prog: progressOf(st, chatOf(4)) });
+    const chat = chatOf(36);
+    const prog = progressOf(st, chat);
+    applyArchitect(st, { fates: [], secrets: [{ layer: 'main', text: 'ความลับเก่า', hiddenFrom: ['Bot'] }] }, { at: 31, prog });
+    applyArchitect(st, { fates: [{ id: 'B', unreachable: true }] }, { at: 34, prog });
+    assert.equal(releaseFate(st, 'A', 36), false, 'only a locked fate can be released');
+    assert.ok(releaseFate(st, 'B', 36));
+    const B = st.fates[1];
+    assert.equal(B.status, 'pruned');
+    assert.equal(B.released, true);
+    assert.equal(B.stuck, undefined);
+    assert.deepEqual(B.secrets.map(x => x.text), ['ความลับเก่า']);
+    assert.equal(st.secrets.length, 0);
+    assert.equal(activeSecrets(st, chat).length, 0);
+    assert.equal(spawnRoom(st, prog, 'main'), 2);
+    let r = applyArchitect(st, { fates: [fate('x'), fate('y', { score: 90 })] }, { at: 37, prog: progressOf(st, chatOf(37)) });
+    assert.deepEqual(r.locked, [], 'past the lock point, but not scored yet');
+    r = applyArchitect(st, { fates: [{ id: 'C', score: 40 }, { id: 'D', score: 90 }] }, { at: 39, prog: progressOf(st, chatOf(39)) });
+    assert.deepEqual(r.locked, ['D']);
 });
 
 // ---------------------------------------------------------------- seeds

@@ -13,7 +13,7 @@ import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressO
 
 const MODULE = 'ouroboros';
 const LOG = '[Ouroboros]';
-const VERSION = '0.7.3'; // ให้ตรงกับ manifest.json เสมอ
+const VERSION = '0.7.4'; // ให้ตรงกับ manifest.json เสมอ
 const BASE_URL = new URL('.', import.meta.url);
 const FILES = ['index.js', 'lib.js', 'engine.js', 'panel.js', 'ai.js', 'diag.js', 'launcher.js', 'theme-palette.js', 'style.css', 'manifest.json'];
 
@@ -497,6 +497,7 @@ jQuery(async () => {
         initEngine({
             settings, state, save: () => { saveState(); refresh(); }, changed: () => { renderPanel(); updateSettingsStatus(); updateLauncher(); },
             generating: () => generating, chatId, diag, onLeak, lore: loreForArchitect,
+            notify: msg => toastr.warning(msg, 'Ouroboros', { timeOut: 10000, extendedTimeOut: 4000, closeButton: true, onclick: () => openPanel() }),
         });
         initPanel({
             settings, state, setState, save: saveState, refresh, chatId, diag, status,
