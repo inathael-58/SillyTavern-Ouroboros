@@ -10,11 +10,11 @@ import { profiles, sourceLabel, usageToday } from './ai.js';
 import { initLauncher, renderLauncher, updateLauncher, resetLauncherPos, LAUNCH_POS_DEFAULT } from './launcher.js';
 import { diag, runDiagnostics } from './diag.js';
 import { ouroMark } from './icon.js';
-import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressOf, stats, sizeOf, phaseInfo, carryState } from './lib.js';
+import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressOf, stats, sizeOf, phaseInfo, carryState, followSwipe } from './lib.js';
 
 const MODULE = 'ouroboros';
 const LOG = '[Ouroboros]';
-const VERSION = '0.7.6'; // ให้ตรงกับ manifest.json เสมอ
+const VERSION = '0.7.7'; // ให้ตรงกับ manifest.json เสมอ
 const BASE_URL = new URL('.', import.meta.url);
 const FILES = ['index.js', 'lib.js', 'engine.js', 'panel.js', 'ai.js', 'diag.js', 'launcher.js', 'theme-palette.js', 'style.css', 'manifest.json'];
 
@@ -243,7 +243,27 @@ function onGenDone() {
 /** Other extensions' background prompts (summaries etc.) must never see the secrets. */
 function onAfterCommands(type, _opts, dryRun) {
     if (type === 'quiet') { applyInjection(true); return; }
-    if (!dryRun) applyInjection();
+    if (!dryRun) { syncSwipe(); applyInjection(); }
+}
+
+/**
+ * The reply the last weave read was swiped, regenerated or deleted: the plan follows what is on screen.
+ * A swipe that already had its own weave gets that plan back (no API call); a new one gets the plan from
+ * before the weave, and the next weave reads it.
+ */
+function syncSwipe() {
+    const st = state();
+    if (!st) return false;
+    const chat = ctx().chat ?? [];
+    const got = followSwipe(st, chat);
+    if (!got) return false;
+    saveState();
+    diag(got === 'back' ? 'swipe: plan of that reply put back' : 'swipe: plan put back to before the last weave');
+    if (got === 'before') toastr.info('แผนย้อนไปก่อนการทอชะตารอบล่าสุด จะทอใหม่จากคำตอบที่อยู่บนจอ', 'Ouroboros', { timeOut: 3000 });
+    // an existing reply with no plan of its own: read it now (a new one being written is read when it arrives)
+    const last = chat[chat.length - 1];
+    if (got === 'before' && !generating && last && !last.is_user && String(last.mes ?? '').trim()) scheduleScout();
+    return true;
 }
 
 function onMessageReceived(mesId) {
@@ -516,14 +536,14 @@ jQuery(async () => {
         registerCommands();
 
         const { eventSource, eventTypes: E } = ctx();
-        eventSource.on(E.CHAT_CHANGED, () => { const prev = lastSeen; adoptIfMoved(); refresh(); tryCarry(prev); });
+        eventSource.on(E.CHAT_CHANGED, () => { const prev = lastSeen; adoptIfMoved(); syncSwipe(); refresh(); tryCarry(prev); });
         eventSource.on(E.GENERATION_STARTED, onGenStarted);
         eventSource.on(E.GENERATION_AFTER_COMMANDS, onAfterCommands);
         eventSource.on(E.GENERATION_ENDED, onGenDone);
         eventSource.on(E.GENERATION_STOPPED, onGenDone);
         eventSource.on(E.MESSAGE_RECEIVED, onMessageReceived);
-        eventSource.on(E.MESSAGE_SWIPED, () => refresh());
-        eventSource.on(E.MESSAGE_DELETED, () => { const st = state(); if (st && trimToChat(st, ctx().chat ?? [])) saveState(); refresh(); });
+        eventSource.on(E.MESSAGE_SWIPED, () => { syncSwipe(); refresh(); });
+        eventSource.on(E.MESSAGE_DELETED, () => { syncSwipe(); const st = state(); if (st && trimToChat(st, ctx().chat ?? [])) saveState(); refresh(); });
         eventSource.on(E.MESSAGE_EDITED, () => refresh());
         if (E.WORLD_INFO_ACTIVATED) eventSource.on(E.WORLD_INFO_ACTIVATED, onLoreActivated);
 

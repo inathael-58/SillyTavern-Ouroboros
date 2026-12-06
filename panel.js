@@ -6,7 +6,7 @@
 
 import {
     SIZES, SIZE_IDS, sizeOf, PHASES, phaseIndex, phaseInfo, progressOf, stats, liveSeeds, layers, alive, lockedFate,
-    lockedPastChat, unlockFate, stuckFates, releaseFate, cutThreads, newCycle, addSeeds, SEED_KINDS, normKind, TROPES, TROPE_CATEGORIES, MOODS,
+    lockedPastChat, unlockFate, stuckFates, releaseFate, cutThreads, newCycle, forgetRewind, addSeeds, SEED_KINDS, normKind, TROPES, TROPE_CATEGORIES, MOODS,
     newState, activeSecrets, INTENSITY, INTENSITY_IDS, TONES,
     SHAPES, SHAPE_IDS, CANON, PROTECT_RULES, normProtected,
     TENSION_KINDS, mergeTensions, tensionView,
@@ -646,6 +646,7 @@ function handle(act, btn) {
         case 'cut': {
             const n = cutThreads(st, c.length);
             if (!n) { toastr.info('ไม่มีชะตาที่ยังไม่ล็อก'); return; }
+            forgetRewind(st);
             done();
             host.weave('cut');
             toastr.info('ตัดด้ายแล้ว กำลังทอชะตาใหม่', 'Ouroboros', { timeOut: 2500 });
@@ -658,9 +659,10 @@ function handle(act, btn) {
             host.weave('finale');
             return;
         }
-        case 'unlock': for (const f of lockedPastChat(st, c)) unlockFate(st, f.id); return done();
+        case 'unlock': for (const f of lockedPastChat(st, c)) unlockFate(st, f.id); forgetRewind(st); return done();
         case 'release': {
             if (!releaseFate(st, id, c.length)) return;
+            forgetRewind(st);
             done();
             host.weave('cut');
             toastr.info('ปลดล็อกแล้ว กำลังทอชะตาใหม่จากเรื่องตอนนี้', 'Ouroboros', { timeOut: 2500 });

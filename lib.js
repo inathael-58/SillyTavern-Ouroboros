@@ -441,6 +441,95 @@ export function spawnRoom(st, prog, layer) {
     return layerProgress(st, prog, layer) < SPAWN_UNTIL ? want - have : 0;
 }
 
+// ---------------------------------------------------------------- a weave follows the reply it read
+
+/** What a weave (and the Scout before it) changes. The player's own settings (moods, protections, finale…) are not here. */
+const WOVEN = ['fates', 'seeds', 'secrets', 'tensions', 'threads', 'hooks', 'beat', 'focus', 'shift', 'cycle', 'past', 'arc', 'arcFloor', 'arcSummaryDraft',
+    'history', 'lastArchitectAt', 'lastWeave', 'lastPhase', 'cutPending', 'lockHold', 'quiet', 'scanned', 'lastScoutAt', 'passes', 'leaks'];
+const MAX_SWIPE_PLANS = 4;
+
+/** A copy of the woven part of the plan. */
+export function wovenSnapshot(st) {
+    return structuredClone(Object.fromEntries(WOVEN.filter(k => st[k] !== undefined).map(k => [k, st[k]])));
+}
+
+/** Put a snapshot back, keeping what the player did meanwhile (seeds they added, pinned, edited or dropped; fates they peeked at). */
+function restoreWoven(st, snap) {
+    const was = { seeds: st.seeds ?? [], fates: st.fates ?? [] };
+    for (const k of WOVEN) {
+        if (k in snap) st[k] = structuredClone(snap[k]);
+        else delete st[k];
+    }
+    for (const s of was.seeds) {
+        const r = st.seeds.find(x => x.id === s.id);
+        if (!r) { if (s.user && s.status !== 'dropped') st.seeds.push(structuredClone(s)); continue; }
+        r.pinned = s.pinned;
+        r.text = s.text;
+        r.kind = s.kind;
+        if (s.status === 'dropped') r.status = 'dropped';
+    }
+    for (const f of was.fates) {
+        const r = st.fates.find(x => x.id === f.id);
+        if (r && (f.peek ?? 0) > (r.peek ?? 0)) r.peek = f.peek;
+    }
+}
+
+/** The last message, when it is a reply the player could swipe or regenerate. */
+function swipeableLast(chat) {
+    const i = (chat?.length ?? 0) - 1;
+    const m = chat?.[i];
+    return m && !m.is_user && !m.is_system ? i : -1;
+}
+
+/** Which reply (and swipe) a weave is about to read, or null when the chat ends on the player's turn. */
+export function weaveReads(chat) {
+    const i = swipeableLast(chat);
+    return i < 0 ? null : { msgId: i, swipeId: chat[i].swipe_id ?? 0 };
+}
+
+/**
+ * A weave is being applied: remember the plan as it stood before it, tied to the reply it read,
+ * so a swipe of that reply can put it back. Several weaves on one reply keep the first "before".
+ * @param {object} before wovenSnapshot taken before the weave changed anything
+ * @param {{msgId:number, swipeId:number}|null} read from weaveReads
+ */
+export function noteWeave(st, before, read) {
+    if (!read) { st.rewind = null; return; }
+    if (st.rewind?.msgId === read.msgId) { st.rewind.cur = read.swipeId; return; }
+    st.rewind = { msgId: read.msgId, cur: read.swipeId, before, sw: {} };
+}
+
+/**
+ * The reply a weave read was swiped, regenerated or deleted: put the plan back as it stood for what is
+ * on screen now. A swipe the plan was already woven for gets that plan back; a new one gets the plan
+ * from before the weave, so the next weave reads the new reply.
+ * @returns {'back'|'before'|null} what was put back, or null when nothing changed
+ */
+export function followSwipe(st, chat) {
+    const r = st?.rewind;
+    if (!r) return null;
+    const m = chat?.[r.msgId];
+    if (!m) { // the reply was deleted
+        restoreWoven(st, r.before);
+        st.rewind = null;
+        return 'before';
+    }
+    const now = m.swipe_id ?? 0;
+    if (now === r.cur) return null;
+    r.sw[r.cur] = wovenSnapshot(st);
+    const keys = Object.keys(r.sw);
+    if (keys.length > MAX_SWIPE_PLANS) delete r.sw[keys.find(k => Number(k) !== r.cur)];
+    const back = r.sw[now];
+    restoreWoven(st, back ?? r.before);
+    r.cur = now;
+    return back ? 'back' : 'before';
+}
+
+/** The player changed the plan themselves (cut, release, unlock, new cycle): that is the new baseline. */
+export function forgetRewind(st) {
+    if (st) st.rewind = null;
+}
+
 // ---------------------------------------------------------------- seeds vs swipes
 
 /** Is the message (and swipe) that produced this still the one on screen? */
@@ -952,6 +1041,7 @@ export function newCycle(st, chat) {
     st.focus = [];
     st.secrets = [];
     st.lastArchitectAt = -1;
+    st.rewind = null;
 }
 
 // ---------------------------------------------------------------- what the story writer gets
@@ -1236,6 +1326,7 @@ export function carryState(prev, prevChat, o) {
     st.scanned = [];
     st.lastArchitectAt = -1;
     st.lastScoutAt = -1;
+    st.rewind = null;
     st.history.push({ at: 0, event: 'carried', from: o.from });
     return st;
 }
