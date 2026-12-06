@@ -1037,3 +1037,15 @@ test('the sexy mood steers chemistry between adults, leaves the player\'s choice
     assert.deepEqual(toneOrder(newState({ moods: ['เซ็กซี่'] })), ['bittersweet', 'dark', 'bright']);
     assert.deepEqual(newState({ moods: ['เซ็กซี่', 'โรแมนติก'] }).moods, ['เซ็กซี่', 'โรแมนติก'], 'kept when a plan starts');
 });
+
+test('mood advice warns about too many moods and clashing pairs, never blocks', async () => {
+    const { moodAdvice } = await import('../lib.js');
+    assert.deepEqual(moodAdvice([]), []);
+    assert.deepEqual(moodAdvice(['โรแมนติก', 'ตลก', 'เซ็กซี่']), [], 'three that fit together: quiet');
+    assert.equal(moodAdvice(['โรแมนติก', 'ตลก', 'เซ็กซี่', 'ลึกลับ']).length, 1);
+    assert.match(moodAdvice(['โรแมนติก', 'ตลก', 'เซ็กซี่', 'ลึกลับ'])[0], /เลือกไว้ 4 อัน/);
+    assert.deepEqual(moodAdvice(['ตลก', 'โศก']), ['ตลก กับ โศก ดึงกันคนละทาง: โมเดลมักเลือกฝั่งเดียว']);
+    assert.match(moodAdvice(['มีหวัง', 'มืด'])[0], /ขมหวาน/, 'order of picking does not matter');
+    assert.equal(moodAdvice(['มืด', 'อบอุ่น', 'มีหวัง', 'ตลก', 'โศก']).length, 4, 'count + three clashes');
+    assert.deepEqual(moodAdvice(['ไม่มีอารมณ์นี้', 'x', 'y', 'z']), [], 'unknown moods are not counted');
+});
