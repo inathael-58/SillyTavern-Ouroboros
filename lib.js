@@ -62,7 +62,7 @@ export const TROPES = Object.freeze({
     'แฟนตาซี': ['คำสาปที่มีราคา', 'วนลูปเวลา', 'คำทำนายที่ตีความผิด', 'เทพที่ถูกลืม', 'สายเลือดที่ถูกซ่อน'],
 });
 export const TROPE_CATEGORIES = Object.keys(TROPES);
-export const MOODS = Object.freeze(['มืด', 'มีหวัง', 'โศก', 'อบอุ่น', 'หักมุมแรง', 'ลึกลับ', 'โรแมนติก', 'ตลก']);
+export const MOODS = Object.freeze(['มืด', 'มีหวัง', 'โศก', 'อบอุ่น', 'หักมุมแรง', 'ลึกลับ', 'โรแมนติก', 'ตลก', 'เซ็กซี่']);
 
 // ---------------------------------------------------------------- intensity and tones (guards against a model's habits)
 
@@ -133,6 +133,8 @@ const MOOD_GUIDE = Object.freeze({
     'หักมุมแรง': { name: 'big twists', writer: 'plant details that will look different later; let people not be what they seem', architect: 'twists that overturn what the player believed, rooted in planted seeds' },
     'ลึกลับ': { name: 'mysterious', writer: 'unanswered questions, odd details and atmosphere; let the reader wonder', architect: 'a puzzle the player can work out from clues' },
     'โรแมนติก': { name: 'romance', writer: 'attraction, tension between hearts, small intimate moments, longing glances and banter', architect: 'conflicts between hearts: rivals, misread feelings, closeness and what stands in its way (never deciding whom the player loves)' },
+    // fiction framing only: it steers the genre, never past the model's or the preset's own limits on explicitness
+    'เซ็กซี่': { name: 'sexy', writer: 'physical chemistry and desire between adult characters: lingering touches, closeness that is a little too close, charged teasing, heat that builds slowly; when a scene turns tense, let attraction run under it. Other characters may flirt and make a move; how the player\'s character answers is the player\'s. Keep to the level of explicitness the rest of your instructions allow', architect: 'tensions of desire between adult characters: attraction against what stands in its way, jealousy, forbidden pulls, and beats that bring people close; other characters may make the first move, but never decide what the player\'s character wants or does' },
     'ตลก': { name: 'comedy', writer: 'humour in every scene: witty banter, comic mishaps, characters\' quirks; even tense moments can land a laugh', architect: 'comic conflicts: rivalries, schemes, embarrassments and absurd stakes that sting but can be laughed at' },
 });
 
