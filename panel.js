@@ -6,7 +6,7 @@
 
 import {
     SIZES, SIZE_IDS, sizeOf, PHASES, phaseIndex, phaseInfo, progressOf, stats, liveSeeds, layers, alive, lockedFate,
-    lockedPastChat, unlockFate, stuckFates, releaseFate, cutThreads, newCycle, forgetRewind, addSeeds, SEED_KINDS, normKind, TROPES, TROPE_CATEGORIES, MOODS,
+    lockedPastChat, unlockFate, stuckFates, releaseFate, cutThreads, newCycle, forgetRewind, addSeeds, SEED_KINDS, normKind, TROPES, TROPE_CATEGORIES, MOODS, moodAdvice,
     newState, activeSecrets, INTENSITY, INTENSITY_IDS, TONES,
     SHAPES, SHAPE_IDS, CANON, PROTECT_RULES, normProtected,
     TENSION_KINDS, mergeTensions, tensionView, apiNote, errorWithApi,
@@ -127,6 +127,12 @@ function renderTabs() {
     return t.map(([id, ic, label]) => `<button class="ouro-tab ${ui.tab === id ? 'is-on' : ''}" data-act="tab" data-tab="${id}">${ic ? icon(ic) : ouroMark()}<span>${label}</span></button>`).join('');
 }
 
+/** The hint under the mood chips, then any warnings (advice only: every combination stays allowed). */
+function moodHints(moods, lead = '') {
+    const warn = moodAdvice(moods);
+    return `<p class="ouro-hint">${lead ? `${esc(lead)} · ` : ''}เลือก 2–3 อันได้ผลดีที่สุด</p>${warn.map(w => `<p class="ouro-hint is-warn" role="status">${icon('fa-triangle-exclamation')} ${esc(w)}</p>`).join('')}`;
+}
+
 const empty = (ic, title, text, btn = '') => `<div class="ouro-empty">${icon(ic, 'ouro-empty-ic')}<b>${esc(title)}</b><p>${esc(text)}</p>${btn}</div>`;
 const chip = (on, act, val, label, extra = '') => `<button class="ouro-chip ${on ? 'is-on' : ''}" data-act="${act}" data-val="${esc(val)}" ${extra}>${esc(label)}</button>`;
 const confirmBtn = (act, label, cls = '', extra = '') => `<button class="ouro-btn ${cls}" data-act="${act}" data-confirm="1" ${extra}>${label}</button>`;
@@ -168,6 +174,7 @@ ${d.shape === 'sandbox' ? '' : `<section class="ouro-card">
 <section class="ouro-card">
   <h4>อารมณ์ที่อยากได้ <small>ไม่บังคับ</small></h4>
   <div class="ouro-chips">${MOODS.map(m => chip(d.moods.includes(m), 'd-mood', m, m)).join('')}</div>
+  ${moodHints(d.moods)}
 </section>
 <section class="ouro-card">
   <button class="ouro-fold ${d.showPremise ? 'is-open' : ''}" data-act="d-fold" data-val="showPremise">${icon('fa-chevron-right')} ใส่โจทย์หรือโทรปเอง <small>ไม่บังคับ</small></button>
@@ -322,7 +329,7 @@ ${statusLine()}
 <section class="ouro-card">
   <h4>อารมณ์</h4>
   <div class="ouro-chips">${MOODS.map(m => chip(st.moods.includes(m), 'mood', m, m)).join('')}</div>
-  <p class="ouro-hint">กำหนดรสของการเล่าทุกฉาก จังหวะถัดไป เส้นตึง และชะตาที่จะเกิด มีผลกับคำตอบถัดไปของบอททันที</p>
+  ${moodHints(st.moods, 'กำหนดรสของการเล่าทุกฉาก จังหวะถัดไป เส้นตึง และชะตาที่จะเกิด มีผลกับคำตอบถัดไปของบอททันที')}
 </section>
 <section class="ouro-card">
   <h4>คุมทิศทาง</h4>

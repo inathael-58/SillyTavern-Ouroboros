@@ -134,6 +134,7 @@
 .ouro-card h3 { font-size: 1.1em; }
 .ouro-card h4 small, .ouro-fold small, .ouro-label small { color: var(--ouro-muted); font-weight: normal; }
 .ouro-hint, .ouro-meta { margin: 0; color: var(--ouro-muted); font-size: 0.85em; line-height: 1.45; }
+.ouro-hint.is-warn { color: var(--ouro-warn); } /* mood advice: a nudge, never a block */
 .ouro-error { color: var(--ouro-danger); }
 
 /* buttons */

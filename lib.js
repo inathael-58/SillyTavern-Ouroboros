@@ -138,6 +138,28 @@ const MOOD_GUIDE = Object.freeze({
     'ตลก': { name: 'comedy', writer: 'humour in every scene: witty banter, comic mishaps, characters\' quirks; even tense moments can land a laugh', architect: 'comic conflicts: rivalries, schemes, embarrassments and absurd stakes that sting but can be laughed at' },
 });
 
+/** Most moods that still each get a clear voice in the writer's note. */
+export const MOOD_SWEET_SPOT = 3;
+/** Pairs of moods that pull against each other, with what the model tends to do with them. */
+const MOOD_CLASHES = Object.freeze([
+    [['ตลก', 'โศก'], 'โมเดลมักเลือกฝั่งเดียว'],
+    [['มืด', 'อบอุ่น'], 'โมเดลมักเลือกฝั่งเดียว'],
+    [['มืด', 'มีหวัง'], 'ได้ แต่จะออกมาเป็นขมหวาน ไม่ใช่ทั้งสองแบบเต็ม ๆ'],
+]);
+
+/**
+ * Gentle warnings for the mood chips: too many moods, or two that pull against each other.
+ * Advice only: every combination is still allowed.
+ * @returns {string[]}
+ */
+export function moodAdvice(moods) {
+    const on = (moods ?? []).filter(m => MOODS.includes(m));
+    const out = [];
+    if (on.length > MOOD_SWEET_SPOT) out.push(`เลือกไว้ ${on.length} อัน ยิ่งเยอะคำสั่งยิ่งเจือจาง และอารมณ์ที่ขัดกันจะหักล้างกันตอนเลือกตอนจบ`);
+    for (const [[a, b], what] of MOOD_CLASHES) if (on.includes(a) && on.includes(b)) out.push(`${a} กับ ${b} ดึงกันคนละทาง: ${what}`);
+    return out;
+}
+
 /**
  * The wished moods for one reader: 'writer' (the story writer, every turn) or 'architect'.
  * Empty when no mood is wished.
