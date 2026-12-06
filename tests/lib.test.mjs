@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
     newState, normalizeState, progressOf, phaseAt, spawnRoom, applyArchitect, addSeeds, paySeeds, liveSeeds,
     trimToChat, cutThreads, lockedPastChat, unlockFate, stuckFates, releaseFate, advanceArc, newCycle, buildInjection, pickFocus,
-    parseJsonLoose, jsonLooksCut, cleanMessage, recentTranscript, pickSecretTropes, stats, nextFateId, lockIfDue,
+    parseJsonLoose, jsonLooksCut, wovenSnapshot, weaveReads, noteWeave, followSwipe, forgetRewind, cleanMessage, recentTranscript, pickSecretTropes, stats, nextFateId, lockIfDue,
     carryState, secretsByTiming, backfillPlan, backfillUntil, backfillRef,
     mergeSecrets, applyScoutSecrets, activeSecrets, secretView,
     tonesFor, sameToneBirth, looksLikeRefusal, intensityOf,
@@ -888,4 +888,87 @@ test('wished moods steer which fate becomes the truth', async () => {
     assert.deepEqual(moodTones(['หักมุมแรง']), []);
     const st = { moods };
     assert.ok(fateRank(st, { score: 65, tone: 'bright' }) > fateRank(st, { score: 68, tone: 'dark' }));
+});
+
+// ---------------------------------------------------------------- a weave follows the reply it read
+
+test('a swipe of the reply a weave read puts the plan back, and a swipe back restores the woven plan', () => {
+    const chat = chatOf(5); // last is #4, a bot reply
+    const st = newState();
+    st.fates = [{ id: 'A', truth: 'old', status: 'alive', peek: 0 }];
+    st.beat = 'before';
+    st.lastArchitectAt = 2;
+    const read = weaveReads(chat);
+    assert.deepEqual(read, { msgId: 4, swipeId: 0 });
+    const before = wovenSnapshot(st);
+    // the weave lands
+    noteWeave(st, before, read);
+    st.fates.push({ id: 'B', truth: 'from swipe 0', status: 'locked' });
+    st.beat = 'woven on swipe 0';
+    st.lastArchitectAt = 6;
+    assert.equal(followSwipe(st, chat), null, 'nothing changed');
+
+    // the player swipes to a new reply
+    chat[4].swipe_id = 1;
+    st.moods = ['ตลก']; // the player's own settings are not part of the plan
+    st.fates[0].peek = 2; // nor what they peeked at
+    assert.equal(followSwipe(st, chat), 'before');
+    assert.equal(st.beat, 'before');
+    assert.equal(st.lastArchitectAt, 2, 'the weave is due again');
+    assert.deepEqual(st.fates.map(f => f.id), ['A']);
+    assert.equal(st.fates[0].peek, 2);
+    assert.deepEqual(st.moods, ['ตลก']);
+
+    // a weave on swipe 1
+    noteWeave(st, wovenSnapshot(st), weaveReads(chat));
+    st.beat = 'woven on swipe 1';
+
+    // back to swipe 0: its plan returns without a new weave
+    chat[4].swipe_id = 0;
+    assert.equal(followSwipe(st, chat), 'back');
+    assert.equal(st.beat, 'woven on swipe 0');
+    assert.equal(st.fates.find(f => f.id === 'B')?.status, 'locked');
+    chat[4].swipe_id = 1;
+    assert.equal(followSwipe(st, chat), 'back');
+    assert.equal(st.beat, 'woven on swipe 1');
+});
+
+test('deleting the reply a weave read (regenerate) puts the plan back and forgets it', () => {
+    const chat = chatOf(3);
+    const st = newState();
+    st.beat = 'before';
+    noteWeave(st, wovenSnapshot(st), weaveReads(chat));
+    st.beat = 'after';
+    addSeeds(st, [{ text: 'จดหมายที่ผู้เล่นเพิ่มเองยังไม่ได้เปิด', kind: 'object' }], { user: true }, 'setup');
+    chat.pop();
+    assert.equal(followSwipe(st, chat), 'before');
+    assert.equal(st.beat, 'before');
+    assert.equal(st.seeds.length, 1, 'a seed the player added meanwhile stays');
+    assert.equal(st.rewind, null);
+});
+
+test('no rewind when the chat ends on the player, or after the player changes the plan', () => {
+    const chat = chatOf(4); // last is #3, the user's
+    assert.equal(weaveReads(chat), null);
+    const st = newState();
+    noteWeave(st, wovenSnapshot(st), weaveReads(chatOf(3)));
+    assert.ok(st.rewind);
+    noteWeave(st, wovenSnapshot(st), weaveReads(chat));
+    assert.equal(st.rewind, null);
+    noteWeave(st, wovenSnapshot(st), weaveReads(chatOf(3)));
+    forgetRewind(st);
+    assert.equal(followSwipe(st, chatOf(2)), null);
+});
+
+test('several weaves on one reply keep the first "before"', () => {
+    const chat = chatOf(3);
+    const st = newState();
+    st.beat = 'first';
+    noteWeave(st, wovenSnapshot(st), weaveReads(chat));
+    st.beat = 'lock';
+    noteWeave(st, wovenSnapshot(st), weaveReads(chat)); // the secrets pass right after a lock
+    st.beat = 'secrets';
+    chat[2].swipe_id = 1;
+    followSwipe(st, chat);
+    assert.equal(st.beat, 'first');
 });

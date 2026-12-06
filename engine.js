@@ -12,7 +12,7 @@ import {
     applyScoutSecrets, activeSecrets, intensityOf, tonesFor, sameToneBirth, TONES,
     shapeOf, CANON, normProtected, PROTECT_RULES, onStageNames, breaksProtection,
     seedsForArchitect, seedsForScout, pastLines, markShown, acceptSeedItems,
-    openTensions, applyScoutTensions, STALL_AFTER, TENSION_KINDS,
+    openTensions, applyScoutTensions, STALL_AFTER, TENSION_KINDS, wovenSnapshot, weaveReads, noteWeave,
 } from './lib.js';
 
 const LOG = '[Ouroboros]';
@@ -355,6 +355,9 @@ async function runArchitect(reason) {
     const chatId = host.chatId();
     const chat = ctx().chat ?? [];
     trimToChat(st, chat);
+    // the plan before this weave, so a swipe of the reply it reads can put it back
+    const before = wovenSnapshot(st);
+    const read = weaveReads(chat);
     let prog = progressOf(st, chat);
     if (advanceArc(st, chat, prog)) prog = progressOf(st, chat);
     const size = sizeOf(st.size);
@@ -475,6 +478,15 @@ async function runArchitect(reason) {
         role: 'architect',
     });
     if (host.chatId() !== chatId || host.state() !== st) return;
+    const nowChat = ctx().chat ?? [];
+    if (read && (nowChat.length <= read.msgId || (nowChat[read.msgId]?.swipe_id ?? 0) !== read.swipeId)) {
+        // the reply this weave read was swiped or deleted while it ran: its plan answers a reply that is gone.
+        // The swipe already put the plan back where there was one to put back; the next reply weaves again.
+        host.diag(`architect result dropped (${reason}): the reply it read was swiped away`);
+        host.changed();
+        return;
+    }
+    noteWeave(st, before, read);
     const res = applyArchitect(st, value, { at, prog, noRush: !!s.noRush });
     markShown(st, seeds);
     st.quiet = 0;
