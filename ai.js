@@ -81,10 +81,11 @@ async function callOne(src, messages, maxTokens, timeoutMs, signal) {
  * The main API gets two tries; a refusal or an empty answer skips straight to the backup (if one is set),
  * which gets two tries of its own.
  * @template T
- * @param {{role?:string, source:string, backup?:string, system:string, user:string, maxTokens:number, timeoutSec:number, accept:(out:string)=>T, signal?:AbortSignal}} o
+ * `onTry` hears which API each attempt goes to, before the call is made, so the user can see it while it runs.
+ * @param {{role?:string, source:string, backup?:string, system:string, user:string, maxTokens:number, timeoutSec:number, accept:(out:string)=>T, signal?:AbortSignal, onTry?:(t:{label:string, backup:boolean, attempt:number})=>void}} o
  * @returns {Promise<{value:T, label:string, ms:number, usedBackup:boolean}>}
  */
-export async function ask({ role = 'other', source, backup = '', system, user, maxTokens, timeoutSec, accept, signal }) {
+export async function ask({ role = 'other', source, backup = '', system, user, maxTokens, timeoutSec, accept, signal, onTry }) {
     const main = resolve(source);
     const chain = [main];
     if (backup && backup !== 'none') {
@@ -100,6 +101,7 @@ export async function ask({ role = 'other', source, backup = '', system, user, m
         for (let attempt = 0; attempt < 2; attempt++) {
             const t0 = Date.now();
             let out = '';
+            try { onTry?.({ label, backup: i > 0, attempt: attempt + 1 }); } catch { /* display only */ }
             try {
                 const got = await callOne(src, messages, budget, timeoutSec * 1000, signal);
                 out = got.text;

@@ -260,6 +260,7 @@
 
 .ouro-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ouro-status { margin: 0; display: flex; align-items: center; gap: 8px; color: var(--ouro-muted); font-size: 0.9em; padding: 0 4px; }
+.ouro-status.is-busy span { min-width: 0; overflow-wrap: anywhere; } /* a long profile name wraps instead of widening the panel */
 .ouro-status.is-error { color: var(--ouro-danger); flex-wrap: wrap; }
 .ouro-status.is-error span { flex: 1 1 200px; min-width: 0; }
 .ouro-banner {

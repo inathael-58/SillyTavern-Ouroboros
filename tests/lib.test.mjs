@@ -10,7 +10,7 @@ import {
     tonesFor, sameToneBirth, looksLikeRefusal, intensityOf,
     mainGateOpen, breaksProtection, normProtected, mergeThreads, onStageNames,
     seedsForArchitect, seedsForScout, pastLines, markShown, acceptSeedItems,
-    mergeTensions, openTensions, applyScoutTensions, tensionLines, MAX_OPEN_TENSIONS,
+    mergeTensions, openTensions, applyScoutTensions, tensionLines, MAX_OPEN_TENSIONS, apiNote, errorWithApi,
 } from '../lib.js';
 
 /** A chat of n visible messages, alternating user/bot, starting with a bot greeting. */
@@ -971,4 +971,18 @@ test('several weaves on one reply keep the first "before"', () => {
     chat[2].swipe_id = 1;
     followSwipe(st, chat);
     assert.equal(st.beat, 'first');
+});
+
+// ---------------------------------------------------------------- which API a job is on
+
+test('the API note names the connection, the backup and a retry', () => {
+    assert.equal(apiNote(null), '');
+    assert.equal(apiNote({ label: 'DeepSeek v4', backup: false, attempt: 1 }), ' · ผ่าน DeepSeek v4');
+    assert.equal(apiNote({ label: 'Gemini', backup: true, attempt: 2 }), ' · ผ่าน Gemini (สำรอง) · ครั้งที่ 2');
+});
+
+test('a failed job names its API only when the message does not already', () => {
+    assert.equal(errorWithApi({ msg: 'DeepSeek v4: ไม่ตอบภายใน 300 วินาที', api: { label: 'DeepSeek v4' } }), 'DeepSeek v4: ไม่ตอบภายใน 300 วินาที');
+    assert.equal(errorWithApi({ msg: 'ผู้ทอชะตาไม่ได้เขียนชะตา', api: { label: 'Gemini', backup: true } }), '(ผ่าน Gemini สำรอง) ผู้ทอชะตาไม่ได้เขียนชะตา');
+    assert.equal(errorWithApi({ msg: 'boom' }), 'boom');
 });

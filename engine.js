@@ -20,7 +20,14 @@ const ctx = () => SillyTavern.getContext();
 
 /** @type {{settings:()=>any, state:()=>any, save:()=>void, changed:()=>void, generating:()=>boolean, chatId:()=>string, diag:(m:string)=>void, onLeak:(info:{msgId:number, swipeId:number, chatId:string})=>void, lore:()=>Array<{title:string, content:string}>}} */
 let host;
-export const status = { busy: null, lastOk: null, lastError: null, queued: [], progress: '' };
+// api: the API the running job is calling now ({label, backup, attempt}), null when idle
+export const status = { busy: null, api: null, lastOk: null, lastError: null, queued: [], progress: '' };
+
+/** ask() tells us each API it tries: show it while the job runs. */
+function onTry(t) {
+    status.api = t;
+    host.changed();
+}
 
 export function initEngine(h) { host = h; }
 
@@ -42,12 +49,14 @@ function enqueue(kind, fn) {
         host.changed();
         try {
             await fn();
+            if (status.api) host.diag(`${kind} via ${status.api.label}${status.api.backup ? ' (backup)' : ''}`);
         } catch (e) {
-            status.lastError = { kind, at: Date.now(), msg: String(e?.message ?? e) };
-            host.diag(`ERROR ${kind}: ${e?.message ?? e}`);
+            status.lastError = { kind, at: Date.now(), msg: String(e?.message ?? e), api: status.api };
+            host.diag(`ERROR ${kind}${status.api ? ` via ${status.api.label}` : ''}: ${e?.message ?? e}`);
             console.warn(LOG, kind, e);
         } finally {
             status.busy = null;
+            status.api = null;
             host.changed();
         }
     });
@@ -189,6 +198,7 @@ If nothing qualifies: {"new":[],"paid":[]${S ? ',"clues":[],"learned":[],"reveal
     const { value } = await ask({
         source: s.scoutSource, backup: s.scoutBackup, system: SCOUT_SYSTEM, user,
         maxTokens: s.scoutMaxTokens, timeoutSec: s.timeoutSec,
+        onTry,
         accept: out => {
             const j = parseJsonLoose(out);
             if (!j || typeof j !== 'object') throw new Error('ผู้เก็บปมตอบไม่เป็น JSON');
@@ -213,7 +223,7 @@ If nothing qualifies: {"new":[],"paid":[]${S ? ',"clues":[],"learned":[],"reveal
     st.lastScoutAt = last;
     const sec = applyScoutSecrets(st, chat, value, live, { msgId: last, swipeId: chat[last]?.swipe_id ?? 0 }, heldIds);
     if (sec.clues || sec.learned || sec.revealed.length) host.diag(`secrets: +${sec.clues} clues, +${sec.learned} learned, ${sec.revealed.length} revealed`);
-    status.lastOk = { kind: 'scout', at: Date.now() };
+    status.lastOk = { kind: 'scout', at: Date.now(), api: status.api };
     host.save();
     if (sec.leaked.length && s.leakAction !== 'off') {
         st.leaks = [...(st.leaks ?? []), { msgId: last, swipeId: chat[last]?.swipe_id ?? 0, at: Date.now() }].slice(-20);
@@ -258,7 +268,7 @@ Answer with JSON only:
             ].join('\n\n');
             const { value } = await ask({
                 role: 'scout', source: s.scoutSource, backup: s.scoutBackup, system: SCOUT_SYSTEM, user,
-                maxTokens: s.scoutMaxTokens, timeoutSec: s.timeoutSec,
+                maxTokens: s.scoutMaxTokens, timeoutSec: s.timeoutSec, onTry,
                 accept: out => {
                     const j = parseJsonLoose(out);
                     if (!j || typeof j !== 'object') throw new Error('ผู้เก็บปมตอบไม่เป็น JSON');
@@ -285,7 +295,7 @@ Answer with JSON only:
             if (m && !m.is_user && !m.is_system) { st.scanned = [...(st.scanned ?? []), `${i}:${m.swipe_id ?? 0}`].slice(-300); break; }
         }
         st.lastBackfill = { at: Date.now(), added, parts: est.parts.length };
-        status.lastOk = { kind: 'backfill', at: Date.now() };
+        status.lastOk = { kind: 'backfill', at: Date.now(), api: status.api };
         host.save();
         host.diag(`backfill ok: +${added} seeds from ${est.parts.length} parts`);
     } finally {
@@ -459,7 +469,7 @@ async function runArchitect(reason) {
     let toneTries = 0;
     const { value, usedBackup } = await ask({
         source: s.architectSource, backup: s.architectBackup, system: ARCHITECT_SYSTEM, user,
-        maxTokens: s.architectMaxTokens, timeoutSec: s.timeoutSec,
+        maxTokens: s.architectMaxTokens, timeoutSec: s.timeoutSec, onTry,
         accept: out => {
             const j = parseJsonLoose(out);
             if (!j || typeof j !== 'object') throw new Error('ผู้ทอชะตาตอบไม่เป็น JSON');
@@ -500,7 +510,7 @@ async function runArchitect(reason) {
     const after = progressOf(st, chat);
     st.lastPhase = `${after.mainPhase}/${after.phase}`;
     st.lastWeave = { at: Date.now(), reason, added: res.added.length, pruned: res.pruned.length, locked: res.locked.length };
-    status.lastOk = { kind: 'architect', at: Date.now() };
+    status.lastOk = { kind: 'architect', at: Date.now(), api: status.api };
     host.save();
     host.diag(`architect ok (${reason}): +${res.added.length} -${res.pruned.length} lock ${res.locked.length}`);
     // a fate just locked: write its notebook right away rather than at the next cadence

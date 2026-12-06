@@ -10,11 +10,11 @@ import { profiles, sourceLabel, usageToday } from './ai.js';
 import { initLauncher, renderLauncher, updateLauncher, resetLauncherPos, LAUNCH_POS_DEFAULT } from './launcher.js';
 import { diag, runDiagnostics } from './diag.js';
 import { ouroMark } from './icon.js';
-import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressOf, stats, sizeOf, phaseInfo, carryState, followSwipe } from './lib.js';
+import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressOf, stats, sizeOf, phaseInfo, carryState, followSwipe, apiNote, errorWithApi } from './lib.js';
 
 const MODULE = 'ouroboros';
 const LOG = '[Ouroboros]';
-const VERSION = '0.7.7'; // ให้ตรงกับ manifest.json เสมอ
+const VERSION = '0.7.8'; // ให้ตรงกับ manifest.json เสมอ
 const BASE_URL = new URL('.', import.meta.url);
 const FILES = ['index.js', 'lib.js', 'engine.js', 'panel.js', 'ai.js', 'diag.js', 'launcher.js', 'theme-palette.js', 'style.css', 'manifest.json'];
 
@@ -224,7 +224,7 @@ function launcherTitle() {
     const st = state();
     if (!settings().enabled) return 'Ouroboros ปิดอยู่ · แตะเพื่อเปิดแผง';
     if (!st) return 'Ouroboros · แชทนี้ยังไม่ได้วางชะตา · แตะเพื่อเริ่ม · ลากเพื่อย้าย';
-    if (status.busy) return { architect: 'Ouroboros · กำลังทอชะตา…', backfill: 'Ouroboros · กำลังเก็บปมย้อนหลัง…' }[status.busy] ?? 'Ouroboros · กำลังเก็บปม…';
+    if (status.busy) return ({ architect: 'Ouroboros · กำลังทอชะตา…', backfill: 'Ouroboros · กำลังเก็บปมย้อนหลัง…' }[status.busy] ?? 'Ouroboros · กำลังเก็บปม…') + apiNote(status.api);
     const prog = progressOf(st, ctx().chat ?? []);
     return `Ouroboros · ${phaseInfo(prog.phase).label} · แตะเพื่อเปิด · ลากเพื่อย้าย`;
 }
@@ -424,8 +424,8 @@ function updateSettingsStatus() {
     const prog = progressOf(st, ctx().chat ?? []);
     const k = stats(st, ctx().chat ?? []);
     let line = `แชทนี้: ${sizeOf(st.size).label} · ${phaseInfo(prog.phase).label} · ปม ${k.planted} (เฉลย ${k.paid})`;
-    if (status.busy) line += { architect: ' · กำลังทอชะตา…', backfill: ' · กำลังเก็บปมย้อนหลัง…' }[status.busy] ?? ' · กำลังเก็บปม…';
-    else if (status.lastError && (!status.lastOk || status.lastError.at > status.lastOk.at)) line += ` · ไม่สำเร็จ: ${status.lastError.msg}`;
+    if (status.busy) line += ({ architect: ' · กำลังทอชะตา…', backfill: ' · กำลังเก็บปมย้อนหลัง…' }[status.busy] ?? ' · กำลังเก็บปม…') + apiNote(status.api);
+    else if (status.lastError && (!status.lastOk || status.lastError.at > status.lastOk.at)) line += ` · ไม่สำเร็จ: ${errorWithApi(status.lastError)}`;
     el.textContent = line;
 }
 
@@ -456,7 +456,7 @@ function stateSummary() {
     const chat = ctx().chat ?? [];
     const prog = progressOf(st, chat);
     const k = stats(st, chat);
-    return JSON.stringify({ size: st.size, cycle: st.cycle, arc: st.arc.index, startedAt: st.startedAt, chatLen: chat.length, phase: prog.phase, main: +prog.main.toFixed(2), alive: k.alive, locked: k.locked, seeds: k.planted, paid: k.paid, unrealized: k.unrealized, ended: st.ended, busy: status.busy, lastError: status.lastError?.msg ?? null });
+    return JSON.stringify({ size: st.size, cycle: st.cycle, arc: st.arc.index, startedAt: st.startedAt, chatLen: chat.length, phase: prog.phase, main: +prog.main.toFixed(2), alive: k.alive, locked: k.locked, seeds: k.planted, paid: k.paid, unrealized: k.unrealized, ended: st.ended, busy: status.busy, api: status.api?.label ?? null, lastOkVia: status.lastOk?.api?.label ?? null, lastError: status.lastError?.msg ?? null });
 }
 
 async function diagnose() {

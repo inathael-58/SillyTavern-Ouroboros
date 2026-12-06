@@ -9,7 +9,7 @@ import {
     lockedPastChat, unlockFate, stuckFates, releaseFate, cutThreads, newCycle, forgetRewind, addSeeds, SEED_KINDS, normKind, TROPES, TROPE_CATEGORIES, MOODS,
     newState, activeSecrets, INTENSITY, INTENSITY_IDS, TONES,
     SHAPES, SHAPE_IDS, CANON, PROTECT_RULES, normProtected,
-    TENSION_KINDS, mergeTensions, tensionView,
+    TENSION_KINDS, mergeTensions, tensionView, apiNote, errorWithApi,
 } from './lib.js';
 import { ouroMark, headPath, mouthAhead } from './icon.js';
 
@@ -266,13 +266,12 @@ function ring(st, prog) {
 
 function statusLine() {
     const s = host.status;
-    if (s.busy === 'architect') return `<p class="ouro-status is-busy">${icon('fa-spinner', 'fa-spin')} กำลังทอชะตา…</p>`;
-    if (s.busy === 'scout') return `<p class="ouro-status is-busy">${icon('fa-spinner', 'fa-spin')} กำลังเก็บปม…</p>`;
-    if (s.busy === 'backfill') return `<p class="ouro-status is-busy">${icon('fa-spinner', 'fa-spin')} กำลังเก็บปมย้อนหลัง ${esc(s.progress)}…</p>`;
+    const busy = { architect: 'กำลังทอชะตา…', scout: 'กำลังเก็บปม…', backfill: `กำลังเก็บปมย้อนหลัง ${s.progress}…` }[s.busy];
+    if (busy) return `<p class="ouro-status is-busy">${icon('fa-spinner', 'fa-spin')} <span>${esc(busy + apiNote(s.api))}</span></p>`;
     if (s.lastError && (!s.lastOk || s.lastError.at > s.lastOk.at)) {
         const who = { architect: 'ทอชะตา', backfill: 'เก็บปมย้อนหลัง' }[s.lastError.kind] ?? 'เก็บปม';
         const act = { architect: 'weave', backfill: 'backfill' }[s.lastError.kind] ?? 'scout';
-        return `<div class="ouro-status is-error">${icon('fa-triangle-exclamation')} <span>${who}ไม่สำเร็จ: ${esc(s.lastError.msg)}</span><button class="ouro-btn ouro-small" data-act="${act}">ลองใหม่</button></div>`;
+        return `<div class="ouro-status is-error">${icon('fa-triangle-exclamation')} <span>${who}ไม่สำเร็จ: ${esc(errorWithApi(s.lastError))}</span><button class="ouro-btn ouro-small" data-act="${act}">ลองใหม่</button></div>`;
     }
     return '';
 }
