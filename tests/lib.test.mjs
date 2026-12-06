@@ -1022,3 +1022,18 @@ test('moods that clearly dislike a dark ending keep new fates out of it, except 
     assert.deepEqual(toneOrder(newState({ intensity: 'dark', moods: ['ตลก'] })), ['dark', 'bittersweet', 'dark'], 'the player chose grim');
     assert.deepEqual(toneOrder(newState({ intensity: 'soft', moods: ['มืด'] })), ['bright', 'bittersweet', 'bright'], 'moods never add darkness the intensity does not allow');
 });
+
+test('the sexy mood steers chemistry between adults, leaves the player\'s choices and endings alone', async () => {
+    const { moodLine, moodTones, toneOrder, MOODS } = await import('../lib.js');
+    assert.ok(MOODS.includes('เซ็กซี่'));
+    const w = moodLine(['เซ็กซี่']);
+    assert.match(w, /Sexy: physical chemistry and desire between adult characters/);
+    assert.match(w, /how the player's character answers is the player's/);
+    assert.match(w, /level of explicitness the rest of your instructions allow/);
+    const a = moodLine(['เซ็กซี่'], 'architect');
+    assert.match(a, /adult characters/);
+    assert.match(a, /never decide what the player's character wants or does/);
+    assert.deepEqual(moodTones(['เซ็กซี่']), [], 'no lean toward any ending');
+    assert.deepEqual(toneOrder(newState({ moods: ['เซ็กซี่'] })), ['bittersweet', 'dark', 'bright']);
+    assert.deepEqual(newState({ moods: ['เซ็กซี่', 'โรแมนติก'] }).moods, ['เซ็กซี่', 'โรแมนติก'], 'kept when a plan starts');
+});
