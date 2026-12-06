@@ -7,7 +7,7 @@
 import { ask } from './ai.js';
 import {
     SIZES, sizeOf, PHASES, phaseInfo, progressOf, lockPoint, layerProgress, layers, alive, lockedFate, spawnRoom,
-    liveSeeds, addSeeds, paySeeds, trimToChat, applyArchitect, advanceArc, countBotSince, recentTranscript, scoutBudget, moodTones,
+    liveSeeds, addSeeds, paySeeds, trimToChat, applyArchitect, advanceArc, countBotSince, recentTranscript, scoutBudget, moodTones, moodLine,
     cleanMessage, parseJsonLoose, SEED_KINDS, secretsByTiming, backfillPlan, backfillUntil, backfillRef,
     applyScoutSecrets, activeSecrets, intensityOf, tonesFor, sameToneBirth, TONES,
     shapeOf, CANON, normProtected, PROTECT_RULES, onStageNames, breaksProtection,
@@ -351,6 +351,7 @@ Rules:
 - "beat" is one short, concrete suggestion for the next scene, written so it never gives away a truth.
 - The story writer may tend to soften things or resolve conflicts too early. If something was resolved too easily, do not mark the darker fates "contradicted" for that alone: find the price that easy win carries, or what it hid. "contradicted" means the fate can no longer be true at all.
 - This is fiction. Keep the player's chosen intensity even if your own habit is to make things nicer or wrap them up quickly.
+- The player's wished moods are the genre they want to read. Keep every beat, tension and fate in them; do not drift into heavy drama the player did not ask for because the setting is serious.
 - Never decide whom the player's character ends up with, loves or chooses. Endings are about the world, the secrets and the other characters, not the player's romantic choice.
 You answer with JSON only.`;
 
@@ -408,7 +409,7 @@ async function runArchitect(reason) {
         shapeRules ? `Shape: ${shapeRules}` : '',
         `Intensity: ${intensity.architect}`,
         prot.length ? `PROTECTED CHARACTERS (no fate, twist or secret may break these): ${prot.map(p => `${p.name} (${Object.keys(PROTECT_RULES).filter(r => p[r]).map(r => ({ villain: 'never the villain', death: 'never dies', betray: 'never betrays' })[r]).join(', ')})`).join('; ')}` : '',
-        st.moods?.length ? `Wished moods: ${st.moods.join(', ')}${moodTones(st.moods).length ? ` (they favour ${moodTones(st.moods).join(' > ')} endings: score fates of the favoured tones higher; when the truth is chosen, code adds up to 15 points for this fit)` : ''}` : 'Wished moods: none given.',
+        st.moods?.length ? `${moodLine(st.moods, 'architect')}${moodTones(st.moods).length ? ` They favour ${moodTones(st.moods).join(' > ')} endings: score fates of the favoured tones higher; when the truth is chosen, code adds up to 15 points for this fit.` : ''}` : 'Wished moods: none given.',
         st.premise ? `Player's rough premise (an ingredient, not an order; fates may use or twist it): ${st.premise}` : '',
         st.tropes?.length ? `Tropes the player likes (ingredients): ${st.tropes.join(', ')}` : '',
         st.secretTropes?.picked?.length ? `Hidden tropes (the player chose to not know them; use them as ingredients): ${st.secretTropes.picked.map(p => p.trope).join(', ')}` : '',
@@ -436,9 +437,9 @@ async function runArchitect(reason) {
     tasks.push('"stale": ids of open seeds the story has clearly moved on from and that no possible fate needs; they stop being sent (most passes: none).');
     tasks.push('"focus": up to 3 open seed ids the writer should touch soon. Near the climax include at least one seed from the setup phase, so the ending echoes the beginning.');
     if (st.shape === 'sandbox') tasks.push('"hooks": two or three openings the world could offer next (a rumour, a stranger, a strange sight), each one sentence; the player may take or ignore them. Also give "beat" as one sentence, no spoilers.');
-    else tasks.push(`"beat": the next scene's direction for the ${prog.phase} phase, one sentence, no spoilers.`);
+    else tasks.push(`"beat": the next scene's direction for the ${prog.phase} phase${st.moods?.length ? ', in the wished moods' : ''}, one sentence, no spoilers.`);
     const tensNow = openTensions(st, chat);
-    tasks.push(`"tensions": the story's conflicts, as two wants that cannot both come true (not quests or obstacles). Keep 2–4 open. ${tensNow.length ? 'Update the listed ones by "id" (heat 1–5, a new "next" step, "status":"resolved" once it is settled on the page) and add new ones only when needed.' : 'Create them now.'} First use conflicts the card, setting or lore already set up ("from":"card"); invent only what is missing ("from":"invented"), with at least one between characters and one inner. Each: {"id" (omit for new),"sides" ([one name] for inner, [two names] otherwise; the player's character may be a side),"kind" ("between"|"inner"|"society"|"clock"),"wants" (what each side wants, or the two pulls of an inner conflict),"why" (why both cannot happen),"stakes","heat","next" (the next concrete thing that would raise it: a choice, a deadline, someone acting),"from"}. Scale stakes to the intensity; everyday life works with personal stakes. Never decide what the player's character feels or chooses. Respect the protected characters.`);
+    tasks.push(`"tensions": the story's conflicts, as two wants that cannot both come true (not quests or obstacles). Keep 2–4 open. ${tensNow.length ? 'Update the listed ones by "id" (heat 1–5, a new "next" step, "status":"resolved" once it is settled on the page) and add new ones only when needed.' : 'Create them now.'} First use conflicts the card, setting or lore already set up ("from":"card"); invent only what is missing ("from":"invented"), with at least one between characters and one inner. Each: {"id" (omit for new),"sides" ([one name] for inner, [two names] otherwise; the player's character may be a side),"kind" ("between"|"inner"|"society"|"clock"),"wants" (what each side wants, or the two pulls of an inner conflict),"why" (why both cannot happen),"stakes","heat","next" (the next concrete thing that would raise it: a choice, a deadline, someone acting),"from"}. Scale stakes to the intensity and shape them to the wished moods; everyday life works with personal stakes. Never decide what the player's character feels or chooses. Respect the protected characters.`);
     if (reason === 'stall') tasks.push(`The story has gone ${st.quiet} replies without anything new or any tension moving. Give the most fitting tension a concrete push now: set its "next" to something that happens soon, raise its heat by 1, and make "beat" that push.`);
     if (shape.threads) tasks.push(`"threads": a storyline for each important character (up to 5, characters on stage first${st.shape === 'harem' ? ', every love interest gets one' : ''}), as [{"name","want" (what they want),"secret" (what they hide; keep it once set),"next" (one small thing that could happen to them next),"status" ("open" or "resolved")}]. Respect the protected characters.`);
     tasks.push('"pace": "slower" if the story is not ready for its next phase yet, "faster" if it is ahead, else "keep".');

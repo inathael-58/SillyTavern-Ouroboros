@@ -986,3 +986,39 @@ test('a failed job names its API only when the message does not already', () => 
     assert.equal(errorWithApi({ msg: 'ผู้ทอชะตาไม่ได้เขียนชะตา', api: { label: 'Gemini', backup: true } }), '(ผ่าน Gemini สำรอง) ผู้ทอชะตาไม่ได้เขียนชะตา');
     assert.equal(errorWithApi({ msg: 'boom' }), 'boom');
 });
+
+// ---------------------------------------------------------------- moods reach the story
+
+test('wished moods reach the writer every turn, whatever the template', async () => {
+    const { moodLine } = await import('../lib.js');
+    assert.equal(moodLine([]), '');
+    const w = moodLine(['โรแมนติก', 'ตลก']);
+    assert.match(w, /romance \+ comedy/);
+    assert.match(w, /Comedy: humour in every scene/);
+    assert.match(w, /rather than turning into a drama/);
+    const st = newState({ size: 'short', moods: ['โรแมนติก', 'ตลก'] });
+    for (const n of [4, 34, 50]) { // setup, crisis, climax: the moods stay in every phase
+        assert.match(buildInjection(st, chatOf(n)), /Moods the player wants \(romance \+ comedy\)/);
+        assert.match(buildInjection(st, chatOf(n), '{{phase}}'), /Moods the player wants/);
+    }
+    assert.doesNotMatch(buildInjection(newState({ size: 'short' }), chatOf(4)), /Moods the player wants/);
+});
+
+test('the Architect hears moods as the genre, with heavy settings told through them', async () => {
+    const { moodLine } = await import('../lib.js');
+    const a = moodLine(['ตลก'], 'architect');
+    assert.match(a, /genre the player wants to read/);
+    assert.match(a, /politics/);
+    assert.equal(moodLine(['ไม่มีอารมณ์นี้'], 'architect'), '');
+});
+
+test('moods that clearly dislike a dark ending keep new fates out of it, except in a grim story', async () => {
+    const { toneOrder } = await import('../lib.js');
+    const light = newState({ moods: ['โรแมนติก', 'ตลก'] });
+    assert.deepEqual(toneOrder(light), ['bittersweet', 'bright', 'bright']);
+    assert.ok(!tonesFor(light, 'main', 3).includes('dark'));
+    assert.deepEqual(toneOrder(newState({ moods: ['โรแมนติก'] })), ['bittersweet', 'dark', 'bright'], 'romance alone allows a tragedy');
+    assert.deepEqual(toneOrder(newState({ moods: ['ลึกลับ'] })), ['bittersweet', 'dark', 'bright'], 'no tone preference');
+    assert.deepEqual(toneOrder(newState({ intensity: 'dark', moods: ['ตลก'] })), ['dark', 'bittersweet', 'dark'], 'the player chose grim');
+    assert.deepEqual(toneOrder(newState({ intensity: 'soft', moods: ['มืด'] })), ['bright', 'bittersweet', 'bright'], 'moods never add darkness the intensity does not allow');
+});

@@ -121,6 +121,33 @@ export function moodTones(moods) {
     return tones.sort((a, b) => b[1] - a[1]).map(([t]) => t);
 }
 
+/**
+ * What each wished mood asks of the story, for the writer (every scene) and the Architect (beats, tensions, fates).
+ * The moods are the genre the player wants to read; the phase only says where the story is heading.
+ */
+const MOOD_GUIDE = Object.freeze({
+    'มืด': { name: 'dark', writer: 'dread and moral weight; relief is rare and costly', architect: 'heavy themes, hard choices, threats that feel real' },
+    'มีหวัง': { name: 'hopeful', writer: 'small kindnesses and reasons to keep going, even in bad moments', architect: 'problems that can be overcome by effort and each other, wins that feel earned' },
+    'โศก': { name: 'sorrowful', writer: 'loss, longing and the ache of things that cannot be undone', architect: 'stakes about people and what they lose, goodbyes, regrets' },
+    'อบอุ่น': { name: 'warm', writer: 'comfort, care and everyday closeness between characters', architect: 'stakes about belonging and the people who matter, conflicts between people who care about each other' },
+    'หักมุมแรง': { name: 'big twists', writer: 'plant details that will look different later; let people not be what they seem', architect: 'twists that overturn what the player believed, rooted in planted seeds' },
+    'ลึกลับ': { name: 'mysterious', writer: 'unanswered questions, odd details and atmosphere; let the reader wonder', architect: 'a puzzle the player can work out from clues' },
+    'โรแมนติก': { name: 'romance', writer: 'attraction, tension between hearts, small intimate moments, longing glances and banter', architect: 'conflicts between hearts: rivals, misread feelings, closeness and what stands in its way (never deciding whom the player loves)' },
+    'ตลก': { name: 'comedy', writer: 'humour in every scene: witty banter, comic mishaps, characters\' quirks; even tense moments can land a laugh', architect: 'comic conflicts: rivalries, schemes, embarrassments and absurd stakes that sting but can be laughed at' },
+});
+
+/**
+ * The wished moods for one reader: 'writer' (the story writer, every turn) or 'architect'.
+ * Empty when no mood is wished.
+ */
+export function moodLine(moods, who = 'writer') {
+    const g = (moods ?? []).map(m => MOOD_GUIDE[m]).filter(Boolean);
+    if (!g.length) return '';
+    const names = g.map(x => x.name).join(' + ');
+    if (who === 'architect') return `Wished moods: ${names}. They are the genre the player wants to read: beats, tensions, hooks, twists and fates must all fit them, not only the ending. ${g.map(x => `${x.name}: ${x.architect}`).join('; ')}. Heavy material from the card or lore (war, politics, crime) is the setting, not the mood: tell it through the wished moods (in a comedy, a court's intrigue becomes a farce or a sharp-witted rivalry; in a romance, it is what stands between two people).`;
+    return `Moods the player wants (${names}): they set the flavour of every scene; the phase only sets where the story is heading. ${g.map(x => `${x.name[0].toUpperCase()}${x.name.slice(1)}: ${x.writer}.`).join(' ')} When the phase calls for pressure or things going wrong, deliver it in these moods rather than turning into a drama nobody asked for.`;
+}
+
 /** A fate's rank for choosing the truth: the Architect's score plus the fit with the wished moods. */
 export const fateRank = (st, f) => (Number(f?.score) || 0) + moodBonus(st?.moods, f?.tone);
 
@@ -130,7 +157,7 @@ export const fateRank = (st, f) => (Number(f?.score) || 0) + moodBonus(st?.moods
  */
 export function tonesFor(st, layer, room) {
     if (room <= 0) return [];
-    const order = intensityOf(st.intensity).tones;
+    const order = toneOrder(st);
     const have = alive(st, layer).map(f => f.tone).filter(Boolean);
     const out = [];
     for (const t of [...order, ...order]) {
@@ -141,6 +168,20 @@ export function tonesFor(st, layer, room) {
     }
     while (out.length < room) out.push(order[out.length % order.length]);
     return out;
+}
+
+/**
+ * The tones new fates take, in order: the intensity's list, except that a dark ending the wished moods
+ * clearly dislike (comedy, hope, warmth) gives its place to the lighter tone they like best.
+ * Moods only take darkness away, never add it: the intensity decides how dark the story may get,
+ * and a grim story ("มืดหม่น") keeps its dark fates.
+ */
+export function toneOrder(st) {
+    const base = intensityOf(st.intensity).tones;
+    if (st.intensity === 'dark') return base;
+    const lighter = moodTones(st.moods).find(t => t !== 'dark');
+    if (!lighter) return base;
+    return base.map(t => (t === 'dark' && moodBonus(st.moods, t) <= -8 ? lighter : t));
 }
 
 /** New fates of one layer that all came back with the same tone (when 2+ were asked for different tones). */
@@ -1126,6 +1167,8 @@ export function buildInjection(st, chat, template = DEFAULT_TEMPLATE, { player =
     if (prog.done) phase += '\nThe planned length is reached: steer toward a satisfying close.';
     const tone = !['climax', 'resolution'].includes(prog.phase) ? intensityOf(st.intensity).writer : '';
     if (tone) phase += `\n${tone}`;
+    const mood = moodLine(st.moods, 'writer');
+    if (mood) phase += `\n${mood}`;
     let beat = st.beat ? `Next beat: ${st.beat}` : '';
     if (st.shape === 'sandbox' && st.hooks?.length) beat = `Hooks the world could offer (the player may take or ignore them; never force one):\n${st.hooks.map(h => `- ${h}`).join('\n')}`;
     const focus = pickFocus(st, chat, prog);
