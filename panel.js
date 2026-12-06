@@ -322,7 +322,7 @@ ${statusLine()}
 <section class="ouro-card">
   <h4>อารมณ์</h4>
   <div class="ouro-chips">${MOODS.map(m => chip(st.moods.includes(m), 'mood', m, m)).join('')}</div>
-  <p class="ouro-hint">มีผลกับคะแนนของชะตาในรอบถัดไป</p>
+  <p class="ouro-hint">กำหนดรสของการเล่าทุกฉาก จังหวะถัดไป เส้นตึง และชะตาที่จะเกิด มีผลกับคำตอบถัดไปของบอททันที</p>
 </section>
 <section class="ouro-card">
   <h4>คุมทิศทาง</h4>
