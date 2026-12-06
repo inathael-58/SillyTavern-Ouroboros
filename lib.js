@@ -250,6 +250,22 @@ export function looksLikeRefusal(text) {
 }
 
 /**
+ * Which API a background job is calling right now, as a short suffix: " · ผ่าน DeepSeek (สำรอง) · ครั้งที่ 2".
+ * @param {{label:string, backup?:boolean, attempt?:number}|null} api
+ */
+export function apiNote(api) {
+    if (!api?.label) return '';
+    return ` · ผ่าน ${api.label}${api.backup ? ' (สำรอง)' : ''}${api.attempt > 1 ? ` · ครั้งที่ ${api.attempt}` : ''}`;
+}
+
+/** A failed job's message, naming the API it was on when the message itself does not already. */
+export function errorWithApi(err) {
+    const msg = String(err?.msg ?? '');
+    const label = err?.api?.label;
+    return label && !msg.includes(label) ? `(ผ่าน ${label}${err.api.backup ? ' สำรอง' : ''}) ${msg}` : msg;
+}
+
+/**
  * Turn an error from a model call into one line a user can act on.
  * SillyTavern's Connection Manager wraps every failure as "API request failed" and keeps the real reason
  * in `cause`, so walk the chain and show the innermost message, with a hint for the common ones.
