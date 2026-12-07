@@ -7,6 +7,8 @@
 import { ouroMark } from './icon.js';
 
 export const LAUNCH_POS_DEFAULT = Object.freeze({ x: 1, y: 0.62, edge: 'right' });
+export const LAUNCH_SIZE = Object.freeze({ min: 32, max: 72, def: 46 });
+export const LAUNCH_SHAPES = Object.freeze(['circle', 'rounded', 'square', 'drop']);
 
 /** @type {{settings:()=>any, save:()=>void, open:()=>void, state:()=>string, title:()=>string}} */
 let host;
@@ -37,6 +39,7 @@ export function placeLauncher(el = document.getElementById(ID)) {
     if (p.edge === 'right') left = vw - w - m;
     if (p.edge === 'top') top = m;
     if (p.edge === 'bottom') top = vh - h - m;
+    el.dataset.edge = ['left', 'right', 'top', 'bottom'].includes(p.edge) ? p.edge : 'free'; // the drop points at its edge
     el.style.left = `${Math.round(ox + left)}px`;
     el.style.top = `${Math.round(oy + top)}px`;
 }
@@ -48,10 +51,25 @@ function placeSoon() {
     placeTimer = setTimeout(() => placeLauncher(), 350); // iOS reports the size late after the keyboard moves
 }
 
+/** Size and shape from settings (falls back to the defaults on anything odd). */
+export function launcherLook(s) {
+    const n = Math.round(Number(s?.launcherSize));
+    const size = Number.isFinite(n) ? clamp(n, LAUNCH_SIZE.min, LAUNCH_SIZE.max) : LAUNCH_SIZE.def;
+    const shape = LAUNCH_SHAPES.includes(s?.launcherShape) ? s.launcherShape : LAUNCH_SHAPES[0];
+    return { size, shape };
+}
+
+function applyLook(el) {
+    const { size, shape } = launcherLook(host.settings());
+    el.style.setProperty('--ouro-launch-size', `${size}px`);
+    el.dataset.shape = shape;
+}
+
 /** Status for Quick Dock and the button's own look. */
 export function updateLauncher() {
     const el = document.getElementById(ID);
     if (!el) return;
+    applyLook(el);
     el.dataset.state = host.state();
     el.title = host.title();
     el.setAttribute('aria-label', host.title());
@@ -60,7 +78,7 @@ export function updateLauncher() {
 export function renderLauncher() {
     let el = document.getElementById(ID);
     if (!host.settings().launcher) { el?.remove(); return; }
-    if (el) { placeLauncher(el); updateLauncher(); return; }
+    if (el) { updateLauncher(); placeLauncher(el); return; }
     el = document.createElement('div');
     el.id = ID;
     el.className = 'ouro-launch';
@@ -118,8 +136,8 @@ export function renderLauncher() {
     };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
+    updateLauncher(); // size first: the edge position depends on it
     placeLauncher(el);
-    updateLauncher();
 }
 
 export function resetLauncherPos() {

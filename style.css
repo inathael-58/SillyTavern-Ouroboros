@@ -324,6 +324,8 @@
 .ouro-set-row { display: flex; align-items: center; gap: 0.5em; margin: 4px 0; }
 .ouro-set-row > span { flex: 1 1 0; min-width: 0; }
 .ouro-set-row > select, .ouro-set-row > input { flex: 1.5 1 0; width: 0; min-width: 0; margin: 0; }
+.ouro-set-row > output { flex: 0 0 auto; min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; opacity: 0.8; }
+.ouro-set-row > input[type="range"] { accent-color: var(--SmartThemeQuoteColor); }
 .ouro-set-hint { display: block; opacity: 0.75; margin-bottom: 6px; line-height: 1.4; }
 .ouro-set-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 /* ST gives .menu_button width:min-content; with overflow-wrap:anywhere on the panel that is ONE letter wide,
@@ -357,10 +359,11 @@ body.reduced-motion #ouro_overlay .is-busy .fa-spin { animation-duration: 2.4s !
 
 /* floating button: may stay see-through like other launchers; Quick Dock can take it in */
 #ouro_launcher {
+    --ouro-launch-size: 46px; /* set from settings on the element */
     position: fixed;
     z-index: 10040;
-    width: 46px;
-    height: 46px;
+    width: var(--ouro-launch-size);
+    height: var(--ouro-launch-size);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -381,15 +384,25 @@ body.reduced-motion #ouro_overlay .is-busy .fa-spin { animation-duration: 2.4s !
 }
 #ouro_launcher:active { scale: 0.96; }
 #ouro_launcher.ouro-dragging { transition: none; cursor: grabbing; scale: 1.08; }
-#ouro_launcher .ouro-mark { width: 26px; height: 26px; }
+#ouro_launcher .ouro-mark { width: calc(var(--ouro-launch-size) * 0.56); height: calc(var(--ouro-launch-size) * 0.56); }
+/* shapes: from the locked radii, plus a drop whose sharp corner points at the edge it sits on */
+#ouro_launcher[data-shape="rounded"] { border-radius: var(--ouro-r-card); }
+#ouro_launcher[data-shape="square"] { border-radius: var(--ouro-r-tag); }
+#ouro_launcher[data-shape="drop"] { border-radius: 50% var(--ouro-r-tag) 50% 50%; }
+#ouro_launcher[data-shape="drop"][data-edge="left"],
+#ouro_launcher[data-shape="drop"][data-edge="top"] { border-radius: var(--ouro-r-tag) 50% 50% 50%; }
+#ouro_launcher[data-shape="drop"][data-edge="bottom"] { border-radius: 50% 50% 50% var(--ouro-r-tag); }
+#ouro_launcher[data-shape="drop"]:is([data-edge="left"], [data-edge="top"])::after { right: auto; left: 3px; } /* the dot sits on the sharp corner */
+/* inside Quick Dock the tray sets the size: keep every item the same */
+:is(#qd_panel, #qd_arc) #ouro_launcher { --ouro-launch-size: 46px !important; }
 #ouro_launcher[data-state="busy"] .ouro-mark { animation: ouro-spin 2.4s linear infinite; } /* the snake chases its tail only while a job runs */
 #ouro_launcher[data-state="attention"]::after {
     content: '';
     position: absolute;
     top: 3px;
     right: 3px;
-    width: 9px;
-    height: 9px;
+    width: max(8px, calc(var(--ouro-launch-size) * 0.2));
+    height: max(8px, calc(var(--ouro-launch-size) * 0.2));
     border-radius: var(--ouro-r-pill);
     background: var(--ouro-p-danger, var(--SmartThemeQuoteColor));
 }
