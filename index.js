@@ -7,14 +7,14 @@ import { installThemePalette } from './theme-palette.js';
 import { initEngine, scheduleScout, weaveNow, backfillNow, backfillEstimate, status } from './engine.js';
 import { initPanel, openPanel, closePanel, render as renderPanel, OVERLAY_ID } from './panel.js';
 import { profiles, sourceLabel, usageToday } from './ai.js';
-import { initLauncher, renderLauncher, updateLauncher, resetLauncherPos, LAUNCH_POS_DEFAULT } from './launcher.js';
+import { initLauncher, renderLauncher, updateLauncher, resetLauncherPos, launcherLook, LAUNCH_POS_DEFAULT, LAUNCH_SIZE } from './launcher.js';
 import { diag, runDiagnostics } from './diag.js';
 import { ouroMark } from './icon.js';
 import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressOf, stats, sizeOf, phaseInfo, carryState, followSwipe, apiNote, errorWithApi } from './lib.js';
 
 const MODULE = 'ouroboros';
 const LOG = '[Ouroboros]';
-const VERSION = '0.7.11'; // ให้ตรงกับ manifest.json เสมอ
+const VERSION = '0.7.12'; // ให้ตรงกับ manifest.json เสมอ
 const BASE_URL = new URL('.', import.meta.url);
 const FILES = ['index.js', 'lib.js', 'engine.js', 'panel.js', 'ai.js', 'diag.js', 'launcher.js', 'theme-palette.js', 'style.css', 'manifest.json'];
 
@@ -41,6 +41,8 @@ const DEFAULTS = {
     language: 'auto',       // auto | th | en: language of seeds, fates and notes the models write         // send the lorebook entries active in recent turns to the Architect          // ignore the Architect's "faster" (for models that rush to wrap up)
     launcher: true,
     launcherPos: LAUNCH_POS_DEFAULT,
+    launcherSize: LAUNCH_SIZE.def, // px
+    launcherShape: 'circle',       // circle | rounded | square | drop
 };
 
 const ctx = () => SillyTavern.getContext();
@@ -326,7 +328,14 @@ function mountSettings() {
       <h5>ปุ่มลอย</h5>
       <label class="checkbox_label"><input type="checkbox" id="ouro_launcher_on" ${s.launcher ? 'checked' : ''}><span>แสดงปุ่มลอยบนจอ</span></label>
       <small class="ouro-set-hint">แตะ = เปิดแผง · ลาก = ย้าย · เก็บเข้า Quick Dock ได้ (จุดบนปุ่มหลักของ dock บอกว่ากำลังทำงานหรือทำไม่สำเร็จ)</small>
-      <div class="ouro-set-actions"><button class="menu_button" id="ouro_launcher_reset">คืนตำแหน่งปุ่ม</button></div>
+      <div class="ouro-set-row"><span>ขนาด</span><input id="ouro_launch_size" type="range" min="${LAUNCH_SIZE.min}" max="${LAUNCH_SIZE.max}" step="2" value="${launcherLook(s).size}"><output id="ouro_launch_size_val">${launcherLook(s).size}px</output></div>
+      <div class="ouro-set-row"><span>รูปทรง</span><select id="ouro_launch_shape" class="text_pole">
+        <option value="circle" ${launcherLook(s).shape === 'circle' ? 'selected' : ''}>วงกลม</option>
+        <option value="rounded" ${launcherLook(s).shape === 'rounded' ? 'selected' : ''}>สี่เหลี่ยมมน</option>
+        <option value="square" ${launcherLook(s).shape === 'square' ? 'selected' : ''}>สี่เหลี่ยม</option>
+        <option value="drop" ${launcherLook(s).shape === 'drop' ? 'selected' : ''}>หยดน้ำ</option></select></div>
+      <small class="ouro-set-hint">หยดน้ำ: มุมแหลมชี้ไปทางขอบจอที่ปุ่มติดอยู่ · ใน Quick Dock ปุ่มใช้ขนาดของ dock</small>
+      <div class="ouro-set-actions"><button class="menu_button" id="ouro_launcher_reset">คืนตำแหน่งปุ่ม</button><button class="menu_button" id="ouro_launch_look_reset">คืนขนาดและรูปทรง</button></div>
 
       <details class="ouro-set-adv">
         <summary>ขั้นสูง</summary>
@@ -387,6 +396,22 @@ function mountSettings() {
     $('#ouro_leak').on('change', function () { settings().leakAction = this.value; saveSettings(); });
     $('#ouro_launcher_on').on('change', function () { settings().launcher = this.checked; saveSettings(); renderLauncher(); });
     $('#ouro_launcher_reset').on('click', () => { resetLauncherPos(); $('#ouro_launcher_on').prop('checked', true); });
+    // live while dragging the slider, saved when it is let go
+    $('#ouro_launch_size').on('input change', function (e) {
+        settings().launcherSize = launcherLook({ launcherSize: this.value }).size;
+        $('#ouro_launch_size_val').text(`${settings().launcherSize}px`);
+        renderLauncher();
+        if (e.type === 'change') saveSettings();
+    });
+    $('#ouro_launch_shape').on('change', function () { settings().launcherShape = launcherLook({ launcherShape: this.value }).shape; saveSettings(); renderLauncher(); });
+    $('#ouro_launch_look_reset').on('click', () => {
+        Object.assign(settings(), { launcherSize: DEFAULTS.launcherSize, launcherShape: DEFAULTS.launcherShape });
+        $('#ouro_launch_size').val(DEFAULTS.launcherSize);
+        $('#ouro_launch_size_val').text(`${DEFAULTS.launcherSize}px`);
+        $('#ouro_launch_shape').val(DEFAULTS.launcherShape);
+        saveSettings();
+        renderLauncher();
+    });
     $('#ouro_role').on('change', function () { settings().role = Number(this.value); saveSettings(); applyInjection(); });
     $('#ouro_template').on('input', function () { settings().template = this.value; saveSettings(); applyInjection(); });
     $('#ouro_template_reset').on('click', () => { settings().template = DEFAULT_TEMPLATE; $('#ouro_template').val(DEFAULT_TEMPLATE); saveSettings(); applyInjection(); });
