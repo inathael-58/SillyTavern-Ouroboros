@@ -1530,6 +1530,16 @@ export function seedsForArchitect(st, chat, { cap = 40, rotate = 10, paidCap = 6
     };
 }
 
+/**
+ * Open seeds (of those shown) that no living or locked fate uses yet: the only ones the Architect is asked
+ * to tie this pass. The rest keep their links (applyArchitect only changes the seeds it is given), so a
+ * thinking model does not have to go through every seed again on each pass.
+ */
+export function untiedSeeds(st, seeds) {
+    const fateIds = new Set(st.fates.filter(f => f.status === 'alive' || f.status === 'locked').map(f => f.id));
+    return seeds.filter(s => s.status === 'open' && !(s.fates ?? []).some(id => fateIds.has(id))).map(s => s.id);
+}
+
 /** Remember which seeds the Architect was shown on this pass (for the rotation). */
 export function markShown(st, seeds) {
     st.passes = (Number(st.passes) || 0) + 1;
