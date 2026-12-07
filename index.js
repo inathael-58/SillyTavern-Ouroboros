@@ -7,14 +7,14 @@ import { installThemePalette } from './theme-palette.js';
 import { initEngine, scheduleScout, weaveNow, backfillNow, backfillEstimate, status } from './engine.js';
 import { initPanel, openPanel, closePanel, render as renderPanel, OVERLAY_ID } from './panel.js';
 import { profiles, sourceLabel, usageToday } from './ai.js';
-import { initLauncher, renderLauncher, updateLauncher, resetLauncherPos, launcherLook, LAUNCH_POS_DEFAULT, LAUNCH_SIZE } from './launcher.js';
+import { initLauncher, renderLauncher, updateLauncher, resetLauncherPos, launcherLook, launcherEdge, LAUNCH_POS_DEFAULT, LAUNCH_SIZE } from './launcher.js';
 import { diag, runDiagnostics } from './diag.js';
 import { ouroMark } from './icon.js';
 import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressOf, stats, sizeOf, phaseInfo, carryState, followSwipe, apiNote, errorWithApi } from './lib.js';
 
 const MODULE = 'ouroboros';
 const LOG = '[Ouroboros]';
-const VERSION = '0.7.12'; // ให้ตรงกับ manifest.json เสมอ
+const VERSION = '0.7.13'; // ให้ตรงกับ manifest.json เสมอ
 const BASE_URL = new URL('.', import.meta.url);
 const FILES = ['index.js', 'lib.js', 'engine.js', 'panel.js', 'ai.js', 'diag.js', 'launcher.js', 'theme-palette.js', 'style.css', 'manifest.json'];
 
@@ -334,7 +334,8 @@ function mountSettings() {
         <option value="rounded" ${launcherLook(s).shape === 'rounded' ? 'selected' : ''}>สี่เหลี่ยมมน</option>
         <option value="square" ${launcherLook(s).shape === 'square' ? 'selected' : ''}>สี่เหลี่ยม</option>
         <option value="drop" ${launcherLook(s).shape === 'drop' ? 'selected' : ''}>หยดน้ำ</option></select></div>
-      <small class="ouro-set-hint">หยดน้ำ: มุมแหลมชี้ไปทางขอบจอที่ปุ่มติดอยู่ · ใน Quick Dock ปุ่มใช้ขนาดของ dock</small>
+      <div class="ouro-launch-preview" id="ouro_launch_preview" data-edge="${launcherEdge(s)}" aria-hidden="true"><div class="ouro-launch" data-shape="${launcherLook(s).shape}" data-edge="${launcherEdge(s)}" style="--ouro-launch-size:${launcherLook(s).size}px">${ouroMark()}</div></div>
+      <small class="ouro-set-hint">ตัวอย่างขนาดจริง เส้นทึบคือขอบจอที่ปุ่มติดอยู่ · หยดน้ำ: มุมแหลมชี้ไปทางขอบนั้น</small>
       <div class="ouro-set-actions"><button class="menu_button" id="ouro_launcher_reset">คืนตำแหน่งปุ่ม</button><button class="menu_button" id="ouro_launch_look_reset">คืนขนาดและรูปทรง</button></div>
 
       <details class="ouro-set-adv">

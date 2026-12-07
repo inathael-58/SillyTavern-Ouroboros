@@ -39,7 +39,7 @@ export function placeLauncher(el = document.getElementById(ID)) {
     if (p.edge === 'right') left = vw - w - m;
     if (p.edge === 'top') top = m;
     if (p.edge === 'bottom') top = vh - h - m;
-    el.dataset.edge = ['left', 'right', 'top', 'bottom'].includes(p.edge) ? p.edge : 'free'; // the drop points at its edge
+    el.dataset.edge = launcherEdge(host.settings()); // the drop points at its edge
     el.style.left = `${Math.round(ox + left)}px`;
     el.style.top = `${Math.round(oy + top)}px`;
 }
@@ -59,6 +59,23 @@ export function launcherLook(s) {
     return { size, shape };
 }
 
+/** The screen edge the button sits on, or 'free'. */
+export function launcherEdge(s) {
+    const e = s?.launcherPos?.edge;
+    return ['left', 'right', 'top', 'bottom'].includes(e) ? e : 'free';
+}
+
+/** The settings preview: the same button, drawn against the edge the real one sits on. */
+export function updateLauncherPreview() {
+    const box = document.getElementById('ouro_launch_preview');
+    const btn = box?.querySelector('.ouro-launch');
+    if (!btn) return;
+    const { size, shape } = launcherLook(host.settings());
+    box.dataset.edge = btn.dataset.edge = launcherEdge(host.settings());
+    btn.style.setProperty('--ouro-launch-size', `${size}px`);
+    btn.dataset.shape = shape;
+}
+
 function applyLook(el) {
     const { size, shape } = launcherLook(host.settings());
     el.style.setProperty('--ouro-launch-size', `${size}px`);
@@ -67,6 +84,7 @@ function applyLook(el) {
 
 /** Status for Quick Dock and the button's own look. */
 export function updateLauncher() {
+    updateLauncherPreview();
     const el = document.getElementById(ID);
     if (!el) return;
     applyLook(el);
@@ -77,6 +95,7 @@ export function updateLauncher() {
 
 export function renderLauncher() {
     let el = document.getElementById(ID);
+    updateLauncherPreview();
     if (!host.settings().launcher) { el?.remove(); return; }
     if (el) { updateLauncher(); placeLauncher(el); return; }
     el = document.createElement('div');
@@ -133,6 +152,7 @@ export function renderLauncher() {
         };
         host.save();
         placeLauncher(el);
+        updateLauncherPreview();
     };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);

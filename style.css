@@ -357,11 +357,11 @@ body.reduced-motion #ouro_overlay .is-busy .fa-spin { animation-duration: 2.4s !
     #ouro_overlay .is-busy .fa-spin { animation-duration: 2.4s !important; }
 }
 
-/* floating button: may stay see-through like other launchers; Quick Dock can take it in */
-#ouro_launcher {
+/* floating button: may stay see-through like other launchers; Quick Dock can take it in.
+   The look is on .ouro-launch so the settings preview draws the same button; #ouro_launcher is the live one. */
+.ouro-launch {
     --ouro-launch-size: 46px; /* set from settings on the element */
-    position: fixed;
-    z-index: 10040;
+    box-sizing: border-box;
     width: var(--ouro-launch-size);
     height: var(--ouro-launch-size);
     display: flex;
@@ -373,28 +373,28 @@ body.reduced-motion #ouro_overlay .is-busy .fa-spin { animation-duration: 2.4s !
     backdrop-filter: blur(var(--SmartThemeBlurStrength, 8px));
     -webkit-backdrop-filter: blur(var(--SmartThemeBlurStrength, 8px));
     color: var(--SmartThemeQuoteColor);
-    font-size: 20px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+}
+.ouro-launch .ouro-mark { width: calc(var(--ouro-launch-size) * 0.56); height: calc(var(--ouro-launch-size) * 0.56); }
+/* shapes: from the locked radii, plus a drop whose sharp corner points at the edge it sits on */
+.ouro-launch[data-shape="rounded"] { border-radius: var(--ouro-r-card); }
+.ouro-launch[data-shape="square"] { border-radius: var(--ouro-r-tag); }
+.ouro-launch[data-shape="drop"] { border-radius: 50% var(--ouro-r-tag) 50% 50%; }
+.ouro-launch[data-shape="drop"]:is([data-edge="left"], [data-edge="top"]) { border-radius: var(--ouro-r-tag) 50% 50% 50%; }
+.ouro-launch[data-shape="drop"][data-edge="bottom"] { border-radius: 50% 50% 50% var(--ouro-r-tag); }
+
+#ouro_launcher {
+    position: fixed;
+    z-index: 10040;
     cursor: pointer;
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
     transition: scale 120ms var(--ouro-ease);
 }
 #ouro_launcher:active { scale: 0.96; }
 #ouro_launcher.ouro-dragging { transition: none; cursor: grabbing; scale: 1.08; }
-#ouro_launcher .ouro-mark { width: calc(var(--ouro-launch-size) * 0.56); height: calc(var(--ouro-launch-size) * 0.56); }
-/* shapes: from the locked radii, plus a drop whose sharp corner points at the edge it sits on */
-#ouro_launcher[data-shape="rounded"] { border-radius: var(--ouro-r-card); }
-#ouro_launcher[data-shape="square"] { border-radius: var(--ouro-r-tag); }
-#ouro_launcher[data-shape="drop"] { border-radius: 50% var(--ouro-r-tag) 50% 50%; }
-#ouro_launcher[data-shape="drop"][data-edge="left"],
-#ouro_launcher[data-shape="drop"][data-edge="top"] { border-radius: var(--ouro-r-tag) 50% 50% 50%; }
-#ouro_launcher[data-shape="drop"][data-edge="bottom"] { border-radius: 50% 50% 50% var(--ouro-r-tag); }
-#ouro_launcher[data-shape="drop"]:is([data-edge="left"], [data-edge="top"])::after { right: auto; left: 3px; } /* the dot sits on the sharp corner */
-/* inside Quick Dock the tray sets the size: keep every item the same */
-:is(#qd_panel, #qd_arc) #ouro_launcher { --ouro-launch-size: 46px !important; }
 #ouro_launcher[data-state="busy"] .ouro-mark { animation: ouro-spin 2.4s linear infinite; } /* the snake chases its tail only while a job runs */
 #ouro_launcher[data-state="attention"]::after {
     content: '';
@@ -406,6 +406,27 @@ body.reduced-motion #ouro_overlay .is-busy .fa-spin { animation-duration: 2.4s !
     border-radius: var(--ouro-r-pill);
     background: var(--ouro-p-danger, var(--SmartThemeQuoteColor));
 }
+#ouro_launcher[data-shape="drop"]:is([data-edge="left"], [data-edge="top"])::after { right: auto; left: 3px; } /* the dot sits on the sharp corner */
+
+/* settings preview: a strip of screen with the button against the edge it sits on, at the real size.
+   Fixed height (the largest size + margins) so dragging the slider does not shift the page. */
+.ouro-launch-preview {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    height: 88px;
+    margin: 4px 0 6px;
+    padding: 0 8px;
+    box-sizing: border-box;
+    border: 1px dashed var(--SmartThemeBorderColor);
+    border-right: 3px solid var(--SmartThemeBorderColor); /* the screen edge */
+    border-radius: var(--ouro-r-ctl);
+    pointer-events: none;
+}
+.ouro-launch-preview[data-edge="left"] { justify-content: flex-start; border-right-width: 1px; border-left: 3px solid var(--SmartThemeBorderColor); }
+.ouro-launch-preview[data-edge="top"] { justify-content: center; align-items: flex-start; padding-top: 8px; border-right-width: 1px; border-top: 3px solid var(--SmartThemeBorderColor); }
+.ouro-launch-preview[data-edge="bottom"] { justify-content: center; align-items: flex-end; padding-bottom: 8px; border-right-width: 1px; border-bottom: 3px solid var(--SmartThemeBorderColor); }
+.ouro-launch-preview[data-edge="free"] { justify-content: center; border-right-width: 1px; }
 @keyframes ouro-spin { to { rotate: 360deg; } }
 body.reduced-motion #ouro_launcher[data-state="busy"] .ouro-mark { animation-duration: 4.8s; }
 @media (prefers-reduced-motion: reduce) { #ouro_launcher[data-state="busy"] .ouro-mark { animation-duration: 4.8s; } }
