@@ -9,7 +9,7 @@ import {
     mergeSecrets, applyScoutSecrets, activeSecrets, secretView,
     tonesFor, sameToneBirth, looksLikeRefusal, intensityOf,
     mainGateOpen, breaksProtection, normProtected, mergeThreads, onStageNames,
-    seedsForArchitect, seedsForScout, pastLines, markShown, acceptSeedItems,
+    seedsForArchitect, untiedSeeds, seedsForScout, pastLines, markShown, acceptSeedItems,
     mergeTensions, openTensions, applyScoutTensions, tensionLines, MAX_OPEN_TENSIONS, apiNote, errorWithApi,
 } from '../lib.js';
 
@@ -129,6 +129,19 @@ test('proposed ids are remapped to real ones in seedFates', () => {
     assert.equal(st.fates[1].id, 'B');
     assert.deepEqual(st.seeds[0].fates, ['B']);
     assert.equal(nextFateId(st), 'C');
+});
+
+test('only seeds no living fate uses are asked to be tied; the others keep their links', () => {
+    const st = newState({ size: 'medium' });
+    addSeeds(st, [{ text: 'กุญแจทองเหลือง' }, { text: 'จดหมายไม่ลงชื่อ' }, { text: 'รอยแผลที่ข้อมือ' }], { msgId: 1 }, 'setup');
+    st.fates.push({ id: 'A', layer: 'main', status: 'alive', truth: 'a' }, { id: 'B', layer: 'main', status: 'pruned', truth: 'b' });
+    st.seeds[0].fates = ['A'];
+    st.seeds[1].fates = ['B']; // only a discarded fate used it: untied again
+    assert.deepEqual(untiedSeeds(st, st.seeds), ['s2', 's3']);
+    applyArchitect(st, { seedFates: { s2: ['A'] } }, { at: 4, prog: progressOf(st, chatOf(4)) });
+    assert.deepEqual(st.seeds[0].fates, ['A']); // left out of the answer, link kept
+    assert.deepEqual(st.seeds[1].fates, ['A']);
+    assert.deepEqual(untiedSeeds(st, st.seeds), ['s3']);
 });
 
 test('cutting threads prunes unlocked fates and lets new ones in past the spawn window', () => {

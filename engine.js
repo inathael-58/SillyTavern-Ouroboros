@@ -11,7 +11,7 @@ import {
     cleanMessage, parseJsonLoose, SEED_KINDS, secretsByTiming, backfillPlan, backfillUntil, backfillRef,
     applyScoutSecrets, activeSecrets, intensityOf, tonesFor, sameToneBirth, TONES,
     shapeOf, CANON, normProtected, PROTECT_RULES, onStageNames, breaksProtection,
-    seedsForArchitect, seedsForScout, pastLines, markShown, acceptSeedItems,
+    seedsForArchitect, untiedSeeds, seedsForScout, pastLines, markShown, acceptSeedItems,
     openTensions, applyScoutTensions, STALL_AFTER, TENSION_KINDS, wovenSnapshot, weaveReads, noteWeave,
 } from './lib.js';
 
@@ -378,6 +378,7 @@ async function runArchitect(reason) {
     const room = Object.fromEntries(lays.map(l => [l, spawnRoom(st, prog, l)]));
     const { seeds, omittedOpen, omittedPaid } = seedsForArchitect(st, chat);
     const live = st.fates.filter(f => f.status === 'alive' || f.status === 'locked');
+    const liveIds = new Set(live.map(f => f.id));
     const pruned = st.fates.filter(f => f.status === 'pruned' && f.cycle === st.cycle).slice(-8);
     const layerName = { main: 'main story', arc: `act ${st.arc.index}` };
     const secretsNow = activeSecrets(st, chat);
@@ -433,7 +434,10 @@ async function runArchitect(reason) {
     }
     if (live.length) tasks.push('For every living or locked fate listed, return {"id","score","contradicted","reason"} and, if useful, refined "twists"/"ending"/"needs". Do not change a locked fate\'s truth.');
     if (lays.some(l => lockedFate(st, l))) tasks.push('For each LOCKED fate also return "unreachable": true or false. true only when what happened on the page makes its truth impossible now, so no twist or new road could still bring it out (put why in "reason"). The player taking another road is not enough: first look for a way the truth can still reach them where they are now, and if there is one, answer false and bend the "twists"/"ending" toward it.');
-    tasks.push('"seedFates": for each open seed, the fate ids that could use it. Old seeds come round again on later passes: tie one to a fate when it fits.');
+    // only the seeds nobody uses yet: going through all 40 on every pass is what makes a thinking model think for minutes
+    const untied = untiedSeeds(st, seeds);
+    const lockedLays = lays.filter(l => lockedFate(st, l));
+    tasks.push(`"seedFates": ${untied.length ? `for each open seed no living fate uses yet (${untied.join(', ')}), the fate ids that could use it ([] if none can yet).` : 'every open seed shown is already tied to a fate.'} Leave the already-tied seeds out unless a link is clearly missing or wrong: their links are kept. Old seeds come round again on later passes: tie one to a fate when it fits.${lockedLays.length ? ` Layer ${lockedLays.map(l => `"${l}"`).join(' and ')} is locked, so its seeds need not stay ambiguous any more: tie a seed to the locked fate only where it clearly pays it off.` : ''}`);
     tasks.push('"stale": ids of open seeds the story has clearly moved on from and that no possible fate needs; they stop being sent (most passes: none).');
     tasks.push('"focus": up to 3 open seed ids the writer should touch soon. Near the climax include at least one seed from the setup phase, so the ending echoes the beginning.');
     if (st.shape === 'sandbox') tasks.push('"hooks": two or three openings the world could offer next (a rumour, a stranger, a strange sight), each one sentence; the player may take or ignore them. Also give "beat" as one sentence, no spoilers.');
@@ -462,9 +466,9 @@ async function runArchitect(reason) {
         `CURRENT FATES\n${live.length ? JSON.stringify(live.map(fateForPrompt)) : 'none yet'}`,
         secretsNow.length ? `AUTHOR'S NOTEBOOK (secrets of the locked fates, as the story stands)\n${secretsNow.map(v => `${v.id} [${v.layer}${v.revealed ? ', REVEALED' : ''}] ${v.text} | hidden from: ${v.unknownTo.join(', ') || 'nobody now'}${v.learned.length ? ` | found out: ${v.learned.join(', ')}` : ''} | clues planted: ${v.clues.length}${v.clues.length ? ` (last: ${v.clues[v.clues.length - 1].text})` : ''}`).join('\n')}` : '',
         pruned.length ? `DISCARDED FATES (do not bring them back as they were)\n${pruned.map(f => `${f.id}: ${f.truth}`).join('\n')}` : '',
-        `SEEDS (planted threads${omittedOpen || omittedPaid ? `; ${omittedOpen + omittedPaid} older ones not shown, ${omittedOpen} of them still open` : ''})\n${seeds.length ? seeds.map(x => `${x.id} [${x.kind}, planted in ${x.phase}${size.arcs && x.arc ? ` of act ${x.arc}` : ''}, ${x.status}${x.user ? ', added by the player: weigh it more' : x.pinned ? ', pinned by the player: weigh it more' : ''}${x.fates?.length ? `, fates ${x.fates.join('/')}` : ''}]: ${x.text}`).join('\n') : 'none yet'}`,
+        `SEEDS (planted threads${omittedOpen || omittedPaid ? `; ${omittedOpen + omittedPaid} older ones not shown, ${omittedOpen} of them still open` : ''})\n${seeds.length ? seeds.map(x => `${x.id} [${x.kind}, planted in ${x.phase}${size.arcs && x.arc ? ` of act ${x.arc}` : ''}, ${x.status}${x.user ? ', added by the player: weigh it more' : x.pinned ? ', pinned by the player: weigh it more' : ''}${x.fates?.some(id => liveIds.has(id)) ? `, fates ${x.fates.filter(id => liveIds.has(id)).join('/')}` : ''}]: ${x.text}`).join('\n') : 'none yet'}`,
         `RECENT STORY\n${transcript}`,
-        `TASK (reason for this pass: ${reason})\n${tasks.map((t, i) => `${i + 1}. ${t}`).join('\n')}\n${storyLanguageHint()}\nAnswer with JSON only:\n{"fates":[…],"seedFates":{"s1":["A"]},"focus":["s1"],"beat":"…","pace":"keep","secrets":[],"arcSummary":""}`,
+        `TASK (reason for this pass: ${reason})\n${tasks.map((t, i) => `${i + 1}. ${t}`).join('\n')}\n${storyLanguageHint()}\nThink briefly: settle each item in a line or two of thought, then write the JSON once, as your answer (do not draft it while thinking).\nAnswer with JSON only:\n{"fates":[…],"seedFates":{"s1":["A"]},"focus":["s1"],"beat":"…","pace":"keep","secrets":[],"arcSummary":""}`,
     ].filter(Boolean).join('\n\n');
 
     let toneTries = 0;
