@@ -175,13 +175,13 @@ async function runScout() {
     const heldIds = new Set(timing.hold.map(v => v.id));
     const S = live.length;
     const tens = openTensions(st, chat);
+    // the parts that change least come first, so a provider that caches a prompt's opening can reuse it
     const user = [
-        open.length ? `OPEN THREADS ALREADY NOTED (id: text):\n${open.map(x => `${x.id}: ${x.text}`).join('\n')}` : 'OPEN THREADS ALREADY NOTED: none',
         S ? `HIDDEN TRUTHS OF THIS STORY (numbered; the reader must not learn them before their time):\n${live.map((v, i) => `${i + 1}. ${v.text}${v.unknownTo.length ? ` [hidden from: ${v.unknownTo.join(', ')}]` : ''}`).join('\n')}` : '',
         tens.length ? `TENSIONS IN THE STORY (numbered):\n${tens.map((t, i) => `${i + 1}. ${t.kind === 'inner' ? `${t.sides[0]} torn` : t.sides.join(' vs ')}: ${t.why}`).join('\n')}` : '',
+        open.length ? `OPEN THREADS ALREADY NOTED (id: text):\n${open.map(x => `${x.id}: ${x.text}`).join('\n')}` : 'OPEN THREADS ALREADY NOTED: none',
         `LATEST STORY TEXT:\n${transcript}`,
         `TASK:
-${THREAD_RULES}
 1. List at most 2 NEW loose threads introduced in messages ${targets.map(i => '#' + i).join(', ')}, skipping anything already noted above. Each "text" is one short concrete sentence (at most ~20 words), no interpretation. "msg" is the message number it appeared in.
 2. List the ids of noted threads that these messages clearly resolved or paid off.
 ${S ? `3. For message #${last} only, about the hidden truths:
@@ -196,7 +196,7 @@ If nothing qualifies: {"new":[],"paid":[]${S ? ',"clues":[],"learned":[],"reveal
     ].filter(Boolean).join('\n\n');
 
     const { value } = await ask({
-        source: s.scoutSource, backup: s.scoutBackup, system: SCOUT_SYSTEM, user,
+        source: s.scoutSource, backup: s.scoutBackup, system: `${SCOUT_SYSTEM}\n\n${THREAD_RULES}`, user,
         maxTokens: s.scoutMaxTokens, timeoutSec: s.timeoutSec,
         onTry,
         accept: out => {
@@ -453,16 +453,18 @@ async function runArchitect(reason) {
     }
     if (size.arcs && prog.arc >= 0.85) tasks.push('"arcSummary": two sentences on how this act resolved (or is resolving).');
 
+    // What stays the same from pass to pass comes first, what changes every pass last: providers that cache
+    // a prompt's opening (DeepSeek and others) then bill most of the input at the cheaper cached rate.
     const user = [
-        `PLAN\n${plan}`,
-        wishes ? `PLAYER WISHES\n${wishes}` : '',
         `CHARACTERS\n${characterBlock()}`,
+        wishes ? `PLAYER WISHES\n${wishes}` : '',
+        past ? `PAST\n${past}` : '',
+        mh ? `EARLIER IN THIS CHAT (summaries)\n${mh}` : '',
         lore.length ? `LORE IN PLAY (lorebook entries active in recent turns)\n${clip(lore.map(l => `- ${l.title}: ${cleanMessage(l.content)}`).join('\n'), 4000)}` : '',
+        `PLAN\n${plan}`,
         stage.length ? `ON STAGE RECENTLY: ${stage.join(', ')}` : '',
         tensNow.length ? `TENSIONS\n${tensNow.map(t => `${t.id} [${TENSION_KINDS[t.kind] ? t.kind : 'between'}, heat ${t.heat}/5, from ${t.from}] ${t.sides.join(' vs ')} | wants: ${t.wants.join(' / ')} | why: ${t.why} | stakes: ${t.stakes} | next: ${t.next}`).join('\n')}` : '',
         shape.threads && st.threads?.length ? `CHARACTER THREADS\n${st.threads.map(t => `${t.name} [${t.status}] wants: ${t.want} | hides: ${t.secret} | next: ${t.next}`).join('\n')}` : '',
-        past ? `PAST\n${past}` : '',
-        mh ? `EARLIER IN THIS CHAT (summaries)\n${mh}` : '',
         `CURRENT FATES\n${live.length ? JSON.stringify(live.map(fateForPrompt)) : 'none yet'}`,
         secretsNow.length ? `AUTHOR'S NOTEBOOK (secrets of the locked fates, as the story stands)\n${secretsNow.map(v => `${v.id} [${v.layer}${v.revealed ? ', REVEALED' : ''}] ${v.text} | hidden from: ${v.unknownTo.join(', ') || 'nobody now'}${v.learned.length ? ` | found out: ${v.learned.join(', ')}` : ''} | clues planted: ${v.clues.length}${v.clues.length ? ` (last: ${v.clues[v.clues.length - 1].text})` : ''}`).join('\n')}` : '',
         pruned.length ? `DISCARDED FATES (do not bring them back as they were)\n${pruned.map(f => `${f.id}: ${f.truth}`).join('\n')}` : '',
