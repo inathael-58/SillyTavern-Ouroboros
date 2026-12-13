@@ -4,7 +4,7 @@
  * profile id. If the profile is gone, it falls back to 'main'.
  */
 
-import { looksLikeRefusal, apiErrorText, jsonLooksCut } from './lib.js';
+import { looksLikeRefusal, apiErrorText, jsonLooksCut, splitReasoningLen } from './lib.js';
 
 const ctx = () => SillyTavern.getContext();
 const LOG = '[Ouroboros]';
@@ -26,7 +26,7 @@ function resolve(id) {
 
 const USAGE_KEY = 'ouroboros_usage';
 const today = () => new Date().toLocaleDateString('sv'); // YYYY-MM-DD, local time
-/** @returns {{date:string, roles:Record<string,{calls:number, fails:number, inChars:number, outChars:number}>}} */
+/** @returns {{date:string, roles:Record<string,{calls:number, fails:number, inChars:number, outChars:number, reasoningChars?:number, last?:{at:number, ms:number, inChars:number, outChars:number, reasoningChars:number, reasoningSeen:boolean, label:string, backup:boolean}}>}} */
 export function usageToday() {
     try {
         const u = JSON.parse(localStorage.getItem(USAGE_KEY) ?? 'null');
@@ -34,13 +34,15 @@ export function usageToday() {
     } catch { /* ignore */ }
     return { date: today(), roles: {} };
 }
-function countUsage(role, inChars, outChars, failed) {
+function countUsage(role, inChars, outChars, failed, reasoningChars = 0, last = null) {
     const u = usageToday();
-    const r = u.roles[role] ??= { calls: 0, fails: 0, inChars: 0, outChars: 0 };
+    const r = u.roles[role] ??= { calls: 0, fails: 0, inChars: 0, outChars: 0, reasoningChars: 0 };
     r.calls++;
     if (failed) r.fails++;
     r.inChars += inChars;
     r.outChars += outChars;
+    r.reasoningChars = (r.reasoningChars ?? 0) + reasoningChars;
+    if (!failed && last) r.last = last;
     try { localStorage.setItem(USAGE_KEY, JSON.stringify(u)); } catch { /* ignore */ }
 }
 
@@ -57,7 +59,7 @@ async function callOne(src, messages, maxTokens, timeoutMs, signal) {
         const stop = new Promise((_, rej) => signal?.addEventListener('abort', () => rej(new Error('หยุดแล้ว')), { once: true }));
         try {
             const text = await Promise.race([c.generateRaw({ prompt: structuredClone(messages), responseLength: maxTokens }), timeout, stop]);
-            return { text: String(text ?? ''), reasoning: '' };
+            return { text: String(text ?? ''), reasoning: '', reasoningSeen: false };
         } finally { clearTimeout(timer); }
     }
     const svc = c.ConnectionManagerRequestService;
@@ -67,8 +69,8 @@ async function callOne(src, messages, maxTokens, timeoutMs, signal) {
     signal?.addEventListener('abort', () => ac.abort(), { once: true });
     try {
         const res = await svc.sendRequest(src, structuredClone(messages), maxTokens, { stream: false, signal: ac.signal, extractData: true, includePreset: true });
-        if (typeof res === 'string') return { text: res, reasoning: '' };
-        return { text: String(res?.content ?? ''), reasoning: String(res?.reasoning ?? '') };
+        if (typeof res === 'string') return { text: res, reasoning: '', reasoningSeen: false };
+        return { text: String(res?.content ?? ''), reasoning: String(res?.reasoning ?? ''), reasoningSeen: true };
     } catch (e) {
         if (signal?.aborted) throw new Error('หยุดแล้ว');
         if (ac.signal.aborted) throw timedOut(timeoutMs);
@@ -83,7 +85,7 @@ async function callOne(src, messages, maxTokens, timeoutMs, signal) {
  * @template T
  * `onTry` hears which API each attempt goes to, before the call is made, so the user can see it while it runs.
  * @param {{role?:string, source:string, backup?:string, system:string, user:string, maxTokens:number, timeoutSec:number, accept:(out:string)=>T, signal?:AbortSignal, onTry?:(t:{label:string, backup:boolean, attempt:number})=>void}} o
- * @returns {Promise<{value:T, label:string, ms:number, usedBackup:boolean}>}
+ * @returns {Promise<{value:T, label:string, ms:number, usedBackup:boolean, inChars:number, outChars:number, reasoningChars:number, reasoningSeen:boolean}>}
  */
 export async function ask({ role = 'other', source, backup = '', system, user, maxTokens, timeoutSec, accept, signal, onTry }) {
     const main = resolve(source);
@@ -101,10 +103,12 @@ export async function ask({ role = 'other', source, backup = '', system, user, m
         for (let attempt = 0; attempt < 2; attempt++) {
             const t0 = Date.now();
             let out = '';
+            let reasoning = '';
             try { onTry?.({ label, backup: i > 0, attempt: attempt + 1 }); } catch { /* display only */ }
             try {
                 const got = await callOne(src, messages, budget, timeoutSec * 1000, signal);
                 out = got.text;
+                reasoning = got.reasoning;
                 if (!out.trim() && got.reasoning.trim()) {
                     // a thinking model spent the whole answer budget on its reasoning: same API, three times the room
                     budget = Math.min(budget * 3, 16000);
@@ -119,10 +123,15 @@ export async function ask({ role = 'other', source, backup = '', system, user, m
                     budget = Math.min(budget * 2, 16000);
                     throw new Error(`คำตอบยาวจนถูกตัดกลาง (ลองใหม่ด้วย ${budget} token) · ถ้าเป็นบ่อย เพิ่ม "คำตอบสูงสุด" ในหน้าตั้งค่า`);
                 }
-                countUsage(role, inChars, out.length, false);
-                return { value, label, ms: Date.now() - t0, usedBackup: i > 0 };
+                const { reasoningChars, answerChars, inlineReasoning } = splitReasoningLen(out, reasoning);
+                const reasoningSeen = !!(got.reasoningSeen || inlineReasoning || reasoningChars > 0);
+                const ms = Date.now() - t0;
+                const last = { at: Date.now(), ms, inChars, outChars: answerChars, reasoningChars, reasoningSeen, label, backup: i > 0 };
+                countUsage(role, inChars, answerChars, false, reasoningChars, last);
+                return { value, label, ms, usedBackup: i > 0, inChars, outChars: answerChars, reasoningChars, reasoningSeen };
             } catch (e) {
-                countUsage(role, inChars, out.length, true);
+                const { reasoningChars, answerChars } = splitReasoningLen(out, reasoning);
+                countUsage(role, inChars, answerChars, true, reasoningChars);
                 if (signal?.aborted) throw new Error('หยุดแล้ว');
                 console.warn(LOG, `${label} attempt ${attempt + 1} failed`, e, out ? `answer (${out.length} chars): ${out.slice(0, 300)} … ${out.slice(-200)}` : '');
                 if (attempt === 1 || e.timeout || (e.skip && chain.length > i + 1)) { errors.push(`${label}: ${apiErrorText(e)}`); break; }

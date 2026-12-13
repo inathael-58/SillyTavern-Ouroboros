@@ -1062,3 +1062,27 @@ test('mood advice warns about too many moods and clashing pairs, never blocks', 
     assert.equal(moodAdvice(['มืด', 'อบอุ่น', 'มีหวัง', 'ตลก', 'โศก']).length, 4, 'count + three clashes');
     assert.deepEqual(moodAdvice(['ไม่มีอารมณ์นี้', 'x', 'y', 'z']), [], 'unknown moods are not counted');
 });
+
+test('splitReasoningLen counts separate and inline reasoning without returning any text', async () => {
+    const { splitReasoningLen } = await import('../lib.js');
+    assert.deepEqual(splitReasoningLen('{"ok":true}', ''), { reasoningChars: 0, answerChars: 11, inlineReasoning: false });
+    assert.deepEqual(splitReasoningLen('{"ok":true}', '  secret plan  '), { reasoningChars: 11, answerChars: 11, inlineReasoning: false });
+    assert.deepEqual(splitReasoningLen('<think>plan A</think>{"ok":true}', ''), { reasoningChars: 6, answerChars: 11, inlineReasoning: true });
+    assert.deepEqual(splitReasoningLen('plan A</thinking>{"ok":true}', 'extra'), { reasoningChars: 11, answerChars: 11, inlineReasoning: true });
+});
+
+test('formatCallStat and formatCallDiag distinguish thinking, non-thinking, and hidden main-API reasoning', async () => {
+    const { formatCallStat, formatCallDiag } = await import('../lib.js');
+    const thought = { ms: 24500, outChars: 1860, reasoningChars: 4200, reasoningSeen: true, label: 'DeepSeek', backup: false };
+    assert.equal(formatCallStat(thought, 'ทอชะตา'), 'ทอชะตาล่าสุด (DeepSeek): 24.5 วิ · คิด ≈1,400 token · ตอบ ≈620 token');
+    assert.equal(formatCallDiag(thought), '24.5s · reason 4200c (~1400t) · out 1860c (~620t)');
+
+    const noThink = { ms: 3800, outChars: 420, reasoningChars: 0, reasoningSeen: true, label: 'DeepSeek', backup: true };
+    assert.equal(formatCallStat(noThink, 'เก็บปม'), 'เก็บปมล่าสุด (DeepSeek สำรอง): 3.8 วิ · ไม่คิด · ตอบ ≈140 token');
+    assert.equal(formatCallDiag(noThink), '3.8s · reason none · out 420c (~140t)');
+
+    const hidden = { ms: 12000, outChars: 900, reasoningChars: 0, reasoningSeen: false, label: 'API หลักของ ST', backup: false };
+    assert.equal(formatCallStat(hidden, 'ทอชะตา'), 'ทอชะตาล่าสุด (API หลักของ ST): 12.0 วิ · API หลักไม่ส่งขนาดส่วนคิด · ตอบ ≈300 token');
+    assert.equal(formatCallDiag(hidden), '12.0s · reason hidden (main API) · out 900c (~300t)');
+});
+

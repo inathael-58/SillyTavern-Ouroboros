@@ -330,6 +330,58 @@ export function errorWithApi(err) {
     return label && !msg.includes(label) ? `(ผ่าน ${label}${err.api.backup ? ' สำรอง' : ''}) ${msg}` : msg;
 }
 
+const approxTokens = chars => (chars > 0 ? Math.max(1, Math.round(chars / 3)) : 0);
+const fmtInt = n => Math.round(Number(n) || 0).toLocaleString('en-US');
+
+/**
+ * Measure reasoning vs answer character counts without ever returning any text (spoiler-safe).
+ * Counts both a separate reasoning field and inline <think>/<thinking>/<reasoning> blocks.
+ */
+export function splitReasoningLen(text, reasoning = '') {
+    const sep = String(reasoning ?? '').trim().length;
+    let t = String(text ?? '').trim();
+    let inline = 0;
+    t = t.replace(/<(think|thinking|reasoning)>([\s\S]*?)<\/\1>/gi, (_, _tag, inner) => {
+        inline += inner.trim().length;
+        return '';
+    }).trim();
+    const close = t.search(/<\/(think|thinking|reasoning)>/i);
+    if (close >= 0) {
+        inline += t.slice(0, close).trim().length;
+        t = t.slice(t.indexOf('>', close) + 1).trim();
+    }
+    return { reasoningChars: sep + inline, answerChars: t.length, inlineReasoning: inline > 0 };
+}
+
+/** One-line Thai summary of the latest successful call (numbers only, no content). */
+export function formatCallStat(last, roleName) {
+    if (!last || typeof last !== 'object') return '';
+    const sec = ((Number(last.ms) || 0) / 1000).toFixed(1);
+    const via = last.label ? ` (${last.label}${last.backup ? ' สำรอง' : ''})` : '';
+    const rChars = Number(last.reasoningChars) || 0;
+    const oChars = Number(last.outChars) || 0;
+    const reason = rChars > 0
+        ? `คิด ≈${fmtInt(approxTokens(rChars))} token`
+        : last.reasoningSeen
+            ? 'ไม่คิด'
+            : 'API หลักไม่ส่งขนาดส่วนคิด';
+    return `${roleName}ล่าสุด${via}: ${sec} วิ · ${reason} · ตอบ ≈${fmtInt(approxTokens(oChars))} token`;
+}
+
+/** Compact spoiler-free metrics for diagnostics logs (/ouro-debug). */
+export function formatCallDiag(call) {
+    if (!call || typeof call !== 'object') return '';
+    const sec = ((Number(call.ms) || 0) / 1000).toFixed(1);
+    const rChars = Number(call.reasoningChars) || 0;
+    const oChars = Number(call.outChars) || 0;
+    const reason = rChars > 0
+        ? `reason ${rChars}c (~${approxTokens(rChars)}t)`
+        : call.reasoningSeen
+            ? 'reason none'
+            : 'reason hidden (main API)';
+    return `${sec}s · ${reason} · out ${oChars}c (~${approxTokens(oChars)}t)`;
+}
+
 /**
  * Turn an error from a model call into one line a user can act on.
  * SillyTavern's Connection Manager wraps every failure as "API request failed" and keeps the real reason

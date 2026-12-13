@@ -327,6 +327,7 @@
 .ouro-set-row > output { flex: 0 0 auto; min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; opacity: 0.8; }
 .ouro-set-row > input[type="range"] { accent-color: var(--SmartThemeQuoteColor); }
 .ouro-set-hint { display: block; opacity: 0.75; margin-bottom: 6px; line-height: 1.4; }
+#ouro_usage { white-space: pre-line; }
 .ouro-set-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 /* ST gives .menu_button width:min-content; with overflow-wrap:anywhere on the panel that is ONE letter wide,
    so the label stacks vertically. Size buttons by their label and never break inside it. */

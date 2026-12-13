@@ -12,7 +12,7 @@ import {
     applyScoutSecrets, activeSecrets, intensityOf, tonesFor, sameToneBirth, TONES,
     shapeOf, CANON, normProtected, PROTECT_RULES, onStageNames, breaksProtection,
     seedsForArchitect, untiedSeeds, seedsForScout, pastLines, markShown, acceptSeedItems,
-    openTensions, applyScoutTensions, STALL_AFTER, TENSION_KINDS, wovenSnapshot, weaveReads, noteWeave,
+    openTensions, applyScoutTensions, STALL_AFTER, TENSION_KINDS, wovenSnapshot, weaveReads, noteWeave, formatCallDiag,
 } from './lib.js';
 
 const LOG = '[Ouroboros]';
@@ -195,7 +195,7 @@ Answer with JSON only:
 If nothing qualifies: {"new":[],"paid":[]${S ? ',"clues":[],"learned":[],"revealed":[]' : ''}}`,
     ].filter(Boolean).join('\n\n');
 
-    const { value } = await ask({
+    const got = await ask({
         source: s.scoutSource, backup: s.scoutBackup, system: `${SCOUT_SYSTEM}\n\n${THREAD_RULES}`, user,
         maxTokens: s.scoutMaxTokens, timeoutSec: s.timeoutSec,
         onTry,
@@ -206,6 +206,7 @@ If nothing qualifies: {"new":[],"paid":[]${S ? ',"clues":[],"learned":[],"reveal
         },
         role: 'scout',
     });
+    const { value } = got;
     if (host.chatId() !== chatId) return;
     const st2 = host.state();
     if (st2 !== st) return;
@@ -223,7 +224,8 @@ If nothing qualifies: {"new":[],"paid":[]${S ? ',"clues":[],"learned":[],"reveal
     st.lastScoutAt = last;
     const sec = applyScoutSecrets(st, chat, value, live, { msgId: last, swipeId: chat[last]?.swipe_id ?? 0 }, heldIds);
     if (sec.clues || sec.learned || sec.revealed.length) host.diag(`secrets: +${sec.clues} clues, +${sec.learned} learned, ${sec.revealed.length} revealed`);
-    status.lastOk = { kind: 'scout', at: Date.now(), api: status.api };
+    status.lastOk = { kind: 'scout', at: Date.now(), api: status.api, ms: got.ms, outChars: got.outChars, reasoningChars: got.reasoningChars, reasoningSeen: got.reasoningSeen };
+    host.diag(`scout ok: ${formatCallDiag(got)}`);
     host.save();
     if (sec.leaked.length && s.leakAction !== 'off') {
         st.leaks = [...(st.leaks ?? []), { msgId: last, swipeId: chat[last]?.swipe_id ?? 0, at: Date.now() }].slice(-20);
@@ -474,7 +476,7 @@ async function runArchitect(reason) {
     ].filter(Boolean).join('\n\n');
 
     let toneTries = 0;
-    const { value, usedBackup } = await ask({
+    const got = await ask({
         source: s.architectSource, backup: s.architectBackup, system: ARCHITECT_SYSTEM, user,
         maxTokens: s.architectMaxTokens, timeoutSec: s.timeoutSec, onTry,
         accept: out => {
@@ -494,6 +496,7 @@ async function runArchitect(reason) {
         },
         role: 'architect',
     });
+    const { value, usedBackup } = got;
     if (host.chatId() !== chatId || host.state() !== st) return;
     const nowChat = ctx().chat ?? [];
     if (read && (nowChat.length <= read.msgId || (nowChat[read.msgId]?.swipe_id ?? 0) !== read.swipeId)) {
@@ -517,9 +520,9 @@ async function runArchitect(reason) {
     const after = progressOf(st, chat);
     st.lastPhase = `${after.mainPhase}/${after.phase}`;
     st.lastWeave = { at: Date.now(), reason, added: res.added.length, pruned: res.pruned.length, locked: res.locked.length };
-    status.lastOk = { kind: 'architect', at: Date.now(), api: status.api };
+    status.lastOk = { kind: 'architect', at: Date.now(), api: status.api, ms: got.ms, outChars: got.outChars, reasoningChars: got.reasoningChars, reasoningSeen: got.reasoningSeen };
     host.save();
-    host.diag(`architect ok (${reason}): +${res.added.length} -${res.pruned.length} lock ${res.locked.length}`);
+    host.diag(`architect ok (${reason}): +${res.added.length} -${res.pruned.length} lock ${res.locked.length} · ${formatCallDiag(got)}`);
     // a fate just locked: write its notebook right away rather than at the next cadence
     if (res.locked.length) weaveNow('secrets');
     // a layer lost its last fate: write the fresh set now, not a whole cadence later
