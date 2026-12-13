@@ -10,11 +10,11 @@ import { profiles, sourceLabel, usageToday } from './ai.js';
 import { initLauncher, renderLauncher, updateLauncher, resetLauncherPos, launcherLook, launcherEdge, LAUNCH_POS_DEFAULT, LAUNCH_SIZE } from './launcher.js';
 import { diag, runDiagnostics } from './diag.js';
 import { ouroMark } from './icon.js';
-import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressOf, stats, sizeOf, phaseInfo, carryState, followSwipe, apiNote, errorWithApi } from './lib.js';
+import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressOf, stats, sizeOf, phaseInfo, carryState, followSwipe, apiNote, errorWithApi, formatCallStat, formatCallDiag } from './lib.js';
 
 const MODULE = 'ouroboros';
 const LOG = '[Ouroboros]';
-const VERSION = '0.7.15'; // ให้ตรงกับ manifest.json เสมอ
+const VERSION = '0.7.16'; // ให้ตรงกับ manifest.json เสมอ
 const BASE_URL = new URL('.', import.meta.url);
 const FILES = ['index.js', 'lib.js', 'engine.js', 'panel.js', 'ai.js', 'diag.js', 'launcher.js', 'theme-palette.js', 'style.css', 'manifest.json'];
 
@@ -435,9 +435,12 @@ function updateUsage() {
     const el = document.getElementById('ouro_usage');
     if (!el) return;
     const u = usageToday().roles;
-    const tok = r => Math.round(((r?.inChars ?? 0) + (r?.outChars ?? 0)) / 3 / 1000);
+    const tok = r => Math.round(((r?.inChars ?? 0) + (r?.outChars ?? 0) + (r?.reasoningChars ?? 0)) / 3 / 1000);
     const part = (r, name) => `${name} ${r?.calls ?? 0} ครั้ง${r?.fails ? ` (ไม่สำเร็จ ${r.fails})` : ''}`;
-    el.textContent = `วันนี้ในเครื่องนี้: ${part(u.scout, 'เก็บปม')} · ${part(u.architect, 'ทอชะตา')} · ≈${tok(u.scout) + tok(u.architect)}k token`;
+    const lines = [`วันนี้ในเครื่องนี้: ${part(u.scout, 'เก็บปม')} · ${part(u.architect, 'ทอชะตา')} · ≈${tok(u.scout) + tok(u.architect)}k token`];
+    if (u.architect?.last) lines.push(formatCallStat(u.architect.last, 'ทอชะตา'));
+    if (u.scout?.last) lines.push(formatCallStat(u.scout.last, 'เก็บปม'));
+    el.textContent = lines.join('\n');
 }
 
 function updateSettingsStatus() {
@@ -474,7 +477,14 @@ async function fetchRemoteVersion() {
 
 function settingsSummary() {
     const s = settings();
-    return JSON.stringify({ enabled: s.enabled, scout: sourceLabel(s.scoutSource), architect: sourceLabel(s.architectSource), backups: [s.scoutBackup ? sourceLabel(s.scoutBackup) : '-', s.architectBackup ? sourceLabel(s.architectBackup) : '-'], noRush: s.noRush, every: s.every, depth: s.depth, role: s.role, budget: s.architectBudget, templateLen: String(s.template ?? '').length });
+    const u = usageToday().roles;
+    return JSON.stringify({
+        enabled: s.enabled, scout: sourceLabel(s.scoutSource), architect: sourceLabel(s.architectSource),
+        backups: [s.scoutBackup ? sourceLabel(s.scoutBackup) : '-', s.architectBackup ? sourceLabel(s.architectBackup) : '-'],
+        noRush: s.noRush, every: s.every, depth: s.depth, role: s.role, budget: s.architectBudget, templateLen: String(s.template ?? '').length,
+        ...(u.architect?.last ? { lastArchitect: formatCallDiag(u.architect.last) } : {}),
+        ...(u.scout?.last ? { lastScout: formatCallDiag(u.scout.last) } : {}),
+    });
 }
 function stateSummary() {
     const st = state();
