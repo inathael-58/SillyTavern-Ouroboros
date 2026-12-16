@@ -4,7 +4,7 @@
  * profile id. If the profile is gone, it falls back to 'main'.
  */
 
-import { looksLikeRefusal, apiErrorText, jsonLooksCut, splitReasoningLen } from './lib.js';
+import { looksLikeRefusal, apiErrorText, jsonLooksCut, splitReasoningLen, normEffort, reasoningOverride } from './lib.js';
 
 const ctx = () => SillyTavern.getContext();
 const LOG = '[Ouroboros]';
@@ -21,12 +21,28 @@ function resolve(id) {
     if (!id || id === 'main') return 'main';
     return profiles().some(p => p.id === id) ? id : 'main';
 }
+function profileMeta(src) {
+    const c = ctx();
+    if (src === 'main') {
+        const api = c.mainApi;
+        if (api && api !== 'openai') return { chat: false, source: '', model: '' };
+        const oai = c.chatCompletionSettings;
+        const source = String(oai?.chat_completion_source ?? '');
+        const model = String(oai?.[`${source}_model`] ?? (source === 'makersuite' ? oai?.google_model : '') ?? '');
+        return { chat: true, source, model };
+    }
+    const p = profiles().find(x => x.id === src);
+    if (!p) return { chat: true, source: '', model: '' };
+    const map = c.CONNECT_API_MAP?.[p.api];
+    if (map && map.selected !== 'openai') return { chat: false, source: '', model: '' };
+    return { chat: true, source: String(map?.source ?? ''), model: String(p.model ?? '') };
+}
 
 // ---------------------------------------------------------------- usage today (this device)
 
 const USAGE_KEY = 'ouroboros_usage';
 const today = () => new Date().toLocaleDateString('sv'); // YYYY-MM-DD, local time
-/** @returns {{date:string, roles:Record<string,{calls:number, fails:number, inChars:number, outChars:number, reasoningChars?:number, last?:{at:number, ms:number, inChars:number, outChars:number, reasoningChars:number, reasoningSeen:boolean, label:string, backup:boolean}}>}} */
+/** @returns {{date:string, roles:Record<string,{calls:number, fails:number, inChars:number, outChars:number, reasoningChars?:number, last?:{at:number, ms:number, inChars:number, outChars:number, reasoningChars:number, reasoningSeen:boolean, label:string, backup:boolean, effort?:string}}>}} */
 export function usageToday() {
     try {
         const u = JSON.parse(localStorage.getItem(USAGE_KEY) ?? 'null');
@@ -50,17 +66,39 @@ function countUsage(role, inChars, outChars, failed, reasoningChars = 0, last = 
 // will take as long again, and the provider bills it a second time
 const timedOut = ms => Object.assign(new Error(`ไม่ตอบภายใน ${ms / 1000} วินาที`), { timeout: true, skip: true });
 
-async function callOne(src, messages, maxTokens, timeoutMs, signal) {
+async function callOne(src, messages, maxTokens, timeoutMs, signal, effort = '') {
     const c = ctx();
     if (signal?.aborted) throw new Error('หยุดแล้ว');
+    const eff = normEffort(effort);
+    const meta = eff ? profileMeta(src) : null;
+    const override = meta?.chat ? reasoningOverride(eff, meta) : null;
     if (src === 'main') {
         let timer;
         const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(timedOut(timeoutMs)), timeoutMs); });
         const stop = new Promise((_, rej) => signal?.addEventListener('abort', () => rej(new Error('หยุดแล้ว')), { once: true }));
+        const ev = c.eventTypes?.CHAT_COMPLETION_SETTINGS_READY;
+        const es = c.eventSource;
+        let applied = false;
+        let onSettings = null;
+        if (override && ev && es?.on) {
+            onSettings = data => {
+                if (!data || typeof data !== 'object') return;
+                data.include_reasoning = override.include_reasoning;
+                if (override.reasoning_effort == null) delete data.reasoning_effort;
+                else data.reasoning_effort = override.reasoning_effort;
+                applied = true;
+                (es.removeListener ?? es.off)?.call(es, ev, onSettings);
+                onSettings = null;
+            };
+            es.on(ev, onSettings);
+        }
         try {
             const text = await Promise.race([c.generateRaw({ prompt: structuredClone(messages), responseLength: maxTokens }), timeout, stop]);
-            return { text: String(text ?? ''), reasoning: '', reasoningSeen: false };
-        } finally { clearTimeout(timer); }
+            return { text: String(text ?? ''), reasoning: '', reasoningSeen: false, effortApplied: applied };
+        } finally {
+            clearTimeout(timer);
+            if (onSettings) (es.removeListener ?? es.off)?.call(es, ev, onSettings);
+        }
     }
     const svc = c.ConnectionManagerRequestService;
     if (!svc) throw new Error('Connection Manager ไม่พร้อมใช้งาน');
@@ -68,9 +106,12 @@ async function callOne(src, messages, maxTokens, timeoutMs, signal) {
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     signal?.addEventListener('abort', () => ac.abort(), { once: true });
     try {
-        const res = await svc.sendRequest(src, structuredClone(messages), maxTokens, { stream: false, signal: ac.signal, extractData: true, includePreset: true });
-        if (typeof res === 'string') return { text: res, reasoning: '', reasoningSeen: false };
-        return { text: String(res?.content ?? ''), reasoning: String(res?.reasoning ?? ''), reasoningSeen: true };
+        const opts = { stream: false, signal: ac.signal, extractData: true, includePreset: true };
+        const res = override
+            ? await svc.sendRequest(src, structuredClone(messages), maxTokens, opts, override)
+            : await svc.sendRequest(src, structuredClone(messages), maxTokens, opts);
+        if (typeof res === 'string') return { text: res, reasoning: '', reasoningSeen: false, effortApplied: !!override };
+        return { text: String(res?.content ?? ''), reasoning: String(res?.reasoning ?? ''), reasoningSeen: true, effortApplied: !!override };
     } catch (e) {
         if (signal?.aborted) throw new Error('หยุดแล้ว');
         if (ac.signal.aborted) throw timedOut(timeoutMs);
@@ -84,10 +125,10 @@ async function callOne(src, messages, maxTokens, timeoutMs, signal) {
  * which gets two tries of its own.
  * @template T
  * `onTry` hears which API each attempt goes to, before the call is made, so the user can see it while it runs.
- * @param {{role?:string, source:string, backup?:string, system:string, user:string, maxTokens:number, timeoutSec:number, accept:(out:string)=>T, signal?:AbortSignal, onTry?:(t:{label:string, backup:boolean, attempt:number})=>void}} o
- * @returns {Promise<{value:T, label:string, ms:number, usedBackup:boolean, inChars:number, outChars:number, reasoningChars:number, reasoningSeen:boolean}>}
+ * @param {{role?:string, source:string, backup?:string, effort?:string, system:string, user:string, maxTokens:number, timeoutSec:number, accept:(out:string)=>T, signal?:AbortSignal, onTry?:(t:{label:string, backup:boolean, attempt:number})=>void}} o
+ * @returns {Promise<{value:T, label:string, ms:number, usedBackup:boolean, inChars:number, outChars:number, reasoningChars:number, reasoningSeen:boolean, effort?:string}>}
  */
-export async function ask({ role = 'other', source, backup = '', system, user, maxTokens, timeoutSec, accept, signal, onTry }) {
+export async function ask({ role = 'other', source, backup = '', effort = '', system, user, maxTokens, timeoutSec, accept, signal, onTry }) {
     const main = resolve(source);
     const chain = [main];
     if (backup && backup !== 'none') {
@@ -106,7 +147,7 @@ export async function ask({ role = 'other', source, backup = '', system, user, m
             let reasoning = '';
             try { onTry?.({ label, backup: i > 0, attempt: attempt + 1 }); } catch { /* display only */ }
             try {
-                const got = await callOne(src, messages, budget, timeoutSec * 1000, signal);
+                const got = await callOne(src, messages, budget, timeoutSec * 1000, signal, effort);
                 out = got.text;
                 reasoning = got.reasoning;
                 if (!out.trim() && got.reasoning.trim()) {
@@ -126,9 +167,10 @@ export async function ask({ role = 'other', source, backup = '', system, user, m
                 const { reasoningChars, answerChars, inlineReasoning } = splitReasoningLen(out, reasoning);
                 const reasoningSeen = !!(got.reasoningSeen || inlineReasoning || reasoningChars > 0);
                 const ms = Date.now() - t0;
-                const last = { at: Date.now(), ms, inChars, outChars: answerChars, reasoningChars, reasoningSeen, label, backup: i > 0 };
+                const appliedEffort = got.effortApplied ? normEffort(effort) : '';
+                const last = { at: Date.now(), ms, inChars, outChars: answerChars, reasoningChars, reasoningSeen, label, backup: i > 0, ...(appliedEffort ? { effort: appliedEffort } : {}) };
                 countUsage(role, inChars, answerChars, false, reasoningChars, last);
-                return { value, label, ms, usedBackup: i > 0, inChars, outChars: answerChars, reasoningChars, reasoningSeen };
+                return { value, label, ms, usedBackup: i > 0, inChars, outChars: answerChars, reasoningChars, reasoningSeen, ...(appliedEffort ? { effort: appliedEffort } : {}) };
             } catch (e) {
                 const { reasoningChars, answerChars } = splitReasoningLen(out, reasoning);
                 countUsage(role, inChars, answerChars, true, reasoningChars);
