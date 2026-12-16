@@ -7,6 +7,7 @@ import { initEngine, weaveNow, scheduleScout } from '../engine.js';
 import { newState } from '../lib.js';
 
 const sent = [];
+const overrides = [];
 const chat = [];
 const say = (n, user) => chat.push({ name: user ? 'User' : 'Bot', is_user: !!user, mes: `ข้อความที่ ${n}: เรื่องเดินต่อไปอีกนิด`, swipe_id: 0 });
 for (let i = 0; i < 12; i++) say(i, i % 2 === 1);
@@ -26,11 +27,13 @@ globalThis.SillyTavern = {
         powerUserSettings: { persona_description: 'ผู้เล่น' },
         chatMetadata: {},
         substituteParams: t => t,
+        CONNECT_API_MAP: { deepseek: { selected: 'openai', source: 'deepseek' } },
         ConnectionManagerRequestService: {
-            getSupportedProfiles: () => [{ id: 'p1', name: 'DeepSeek' }],
-            sendRequest: async (_id, messages) => {
+            getSupportedProfiles: () => [{ id: 'p1', name: 'DeepSeek', api: 'deepseek', model: 'deepseek-v4-pro' }],
+            sendRequest: async (_id, messages, _max, _opts, override) => {
                 sent.push(messages);
                 const isScout = messages[0].content.includes('continuity scout');
+                overrides.push({ role: isScout ? 'scout' : 'architect', override });
                 return { content: JSON.stringify(isScout ? { new: [], paid: [] } : { fates: sent.length > 1 ? [] : fates, beat: 'b', pace: 'keep', tensions: [] }), reasoning: '' };
             },
         },
@@ -40,8 +43,8 @@ globalThis.SillyTavern = {
 const st = newState({ size: 'medium', moods: ['โรแมนติก', 'ตลก'] });
 st.startedAt = 0;
 const settings = {
-    enabled: true, architectSource: 'p1', architectBackup: '', architectMaxTokens: 8000, architectBudget: 6000,
-    scoutSource: 'p1', scoutBackup: '', scoutMaxTokens: 2000, timeoutSec: 5, every: 0, noRush: false, language: 'th',
+    enabled: true, architectSource: 'p1', architectBackup: '', architectEffort: 'max', architectMaxTokens: 8000, architectBudget: 6000,
+    scoutSource: 'p1', scoutBackup: '', scoutEffort: 'high', scoutMaxTokens: 2000, timeoutSec: 5, every: 0, noRush: false, language: 'th',
 };
 initEngine({
     settings: () => settings, state: () => st, save() {}, changed() {}, generating: () => false,
@@ -72,4 +75,11 @@ test('the Scout keeps its fixed rules in the system prompt, not after the story'
     const [sys, user] = scout[scout.length - 1];
     assert.ok(sys.content.includes('WHAT COUNTS AS A LOOSE THREAD'));
     assert.ok(!user.content.includes('WHAT COUNTS AS A LOOSE THREAD'));
+});
+
+test('Scout and Architect send separate thinking efforts on the same Connection Profile', () => {
+    const archCall = overrides.find(o => o.role === 'architect');
+    const scoutCall = overrides.find(o => o.role === 'scout');
+    assert.deepEqual(archCall?.override, { include_reasoning: true, reasoning_effort: 'max' });
+    assert.deepEqual(scoutCall?.override, { include_reasoning: true, reasoning_effort: 'high' });
 });

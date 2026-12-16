@@ -196,7 +196,7 @@ If nothing qualifies: {"new":[],"paid":[]${S ? ',"clues":[],"learned":[],"reveal
     ].filter(Boolean).join('\n\n');
 
     const got = await ask({
-        source: s.scoutSource, backup: s.scoutBackup, system: `${SCOUT_SYSTEM}\n\n${THREAD_RULES}`, user,
+        source: s.scoutSource, backup: s.scoutBackup, effort: s.scoutEffort, system: `${SCOUT_SYSTEM}\n\n${THREAD_RULES}`, user,
         maxTokens: s.scoutMaxTokens, timeoutSec: s.timeoutSec,
         onTry,
         accept: out => {
@@ -269,7 +269,7 @@ Answer with JSON only:
 {"new":[{"text":"…","question":"…","kind":"${kinds}","msg":null}],"paid":[]}`,
             ].join('\n\n');
             const { value } = await ask({
-                role: 'scout', source: s.scoutSource, backup: s.scoutBackup, system: SCOUT_SYSTEM, user,
+                role: 'scout', source: s.scoutSource, backup: s.scoutBackup, effort: s.scoutEffort, system: SCOUT_SYSTEM, user,
                 maxTokens: s.scoutMaxTokens, timeoutSec: s.timeoutSec, onTry,
                 accept: out => {
                     const j = parseJsonLoose(out);
@@ -477,7 +477,7 @@ async function runArchitect(reason) {
 
     let toneTries = 0;
     const got = await ask({
-        source: s.architectSource, backup: s.architectBackup, system: ARCHITECT_SYSTEM, user,
+        source: s.architectSource, backup: s.architectBackup, effort: s.architectEffort, system: ARCHITECT_SYSTEM, user,
         maxTokens: s.architectMaxTokens, timeoutSec: s.timeoutSec, onTry,
         accept: out => {
             const j = parseJsonLoose(out);

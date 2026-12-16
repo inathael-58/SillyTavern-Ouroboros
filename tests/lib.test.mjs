@@ -1084,5 +1084,49 @@ test('formatCallStat and formatCallDiag distinguish thinking, non-thinking, and 
     const hidden = { ms: 12000, outChars: 900, reasoningChars: 0, reasoningSeen: false, label: 'API หลักของ ST', backup: false };
     assert.equal(formatCallStat(hidden, 'ทอชะตา'), 'ทอชะตาล่าสุด (API หลักของ ST): 12.0 วิ · API หลักไม่ส่งขนาดส่วนคิด · ตอบ ≈300 token');
     assert.equal(formatCallDiag(hidden), '12.0s · reason hidden (main API) · out 900c (~300t)');
+
+    const withEffort = { ...thought, effort: 'max' };
+    assert.equal(formatCallStat(withEffort, 'ทอชะตา'), 'ทอชะตาล่าสุด (DeepSeek · max): 24.5 วิ · คิด ≈1,400 token · ตอบ ≈620 token');
+    assert.equal(formatCallDiag(withEffort), '24.5s · effort max · reason 4200c (~1400t) · out 1860c (~620t)');
 });
+
+test('reasoningOverride maps per-role thinking effort for DeepSeek and other providers', async () => {
+    const { reasoningOverride, normEffort, apiErrorText } = await import('../lib.js');
+    assert.equal(normEffort('MAX'), 'max');
+    assert.equal(normEffort('bogus'), '');
+    assert.equal(reasoningOverride('', { source: 'deepseek' }), null);
+    assert.equal(reasoningOverride('bogus', { source: 'deepseek' }), null);
+    assert.deepEqual(reasoningOverride('off', { source: 'deepseek' }), { include_reasoning: false, reasoning_effort: null });
+
+    // DeepSeek native: low / high / max, with include_reasoning: true required by ST backend
+    assert.deepEqual(reasoningOverride('auto', { source: 'deepseek', model: 'deepseek-v4-pro' }), { include_reasoning: true, reasoning_effort: null });
+    assert.deepEqual(reasoningOverride('min', { source: 'deepseek', model: 'deepseek-v4-pro' }), { include_reasoning: true, reasoning_effort: 'low' });
+    assert.deepEqual(reasoningOverride('low', { source: 'deepseek', model: 'deepseek-v4-pro' }), { include_reasoning: true, reasoning_effort: 'low' });
+    assert.deepEqual(reasoningOverride('medium', { source: 'deepseek', model: 'deepseek-v4-pro' }), { include_reasoning: true, reasoning_effort: 'high' });
+    assert.deepEqual(reasoningOverride('high', { source: 'deepseek', model: 'deepseek-v4-pro' }), { include_reasoning: true, reasoning_effort: 'high' });
+    assert.deepEqual(reasoningOverride('max', { source: 'deepseek', model: 'deepseek-v4-pro' }), { include_reasoning: true, reasoning_effort: 'max' });
+
+    // DeepSeek via Custom gateway preserves high and max distinctly
+    assert.deepEqual(reasoningOverride('high', { source: 'custom', model: 'deepseek-v4-pro' }), { include_reasoning: true, reasoning_effort: 'high' });
+    assert.deepEqual(reasoningOverride('max', { source: 'custom', model: 'deepseek-v4-pro' }), { include_reasoning: true, reasoning_effort: 'max' });
+    assert.deepEqual(reasoningOverride('auto', { source: 'custom', model: 'deepseek-v4-pro' }), { include_reasoning: true, reasoning_effort: null });
+
+    // OpenAI model-specific aliases
+    assert.deepEqual(reasoningOverride('min', { source: 'openai', model: 'gpt-5.4' }), { include_reasoning: true, reasoning_effort: 'none' });
+    assert.deepEqual(reasoningOverride('max', { source: 'openai', model: 'gpt-5.6' }), { include_reasoning: true, reasoning_effort: 'xhigh' });
+    assert.deepEqual(reasoningOverride('max', { source: 'openai', model: 'gpt-6-astra' }), { include_reasoning: true, reasoning_effort: 'max' });
+    assert.deepEqual(reasoningOverride('max', { source: 'openai', model: 'o3' }), { include_reasoning: true, reasoning_effort: 'high' });
+
+    // Claude / Google pass ST effort names through to the backend
+    assert.deepEqual(reasoningOverride('max', { source: 'claude', model: 'claude-opus-4-6' }), { include_reasoning: true, reasoning_effort: 'max' });
+    assert.deepEqual(reasoningOverride('auto', { source: 'makersuite', model: 'gemini-3-pro' }), { include_reasoning: true, reasoning_effort: 'auto' });
+
+    // OpenRouter / Fireworks
+    assert.deepEqual(reasoningOverride('max', { source: 'openrouter', model: 'deepseek/deepseek-r1' }), { include_reasoning: true, reasoning_effort: 'max' });
+    assert.deepEqual(reasoningOverride('min', { source: 'fireworks', model: 'accounts/fireworks/models/deepseek-r1' }), { include_reasoning: true, reasoning_effort: 'low' });
+
+    // Helpful hint when a model rejects an unsupported effort
+    assert.match(apiErrorText(new Error('Unsupported DeepSeek reasoning_effort: minimal')), /ระดับการคิด/);
+});
+
 

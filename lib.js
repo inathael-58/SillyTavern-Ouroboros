@@ -353,11 +353,90 @@ export function splitReasoningLen(text, reasoning = '') {
     return { reasoningChars: sep + inline, answerChars: t.length, inlineReasoning: inline > 0 };
 }
 
+/** Per-role thinking / reasoning effort choices for the settings dropdowns. */
+export const REASONING_EFFORTS = [
+    { id: '', label: 'ตามพรีเซ็ต' },
+    { id: 'off', label: 'ปิดการคิด' },
+    { id: 'auto', label: 'อัตโนมัติ (auto)' },
+    { id: 'min', label: 'ต่ำสุด (min)' },
+    { id: 'low', label: 'ต่ำ (low)' },
+    { id: 'medium', label: 'กลาง (medium)' },
+    { id: 'high', label: 'สูง (high)' },
+    { id: 'max', label: 'สูงสุด (max)' },
+];
+const EFFORT_IDS = new Set(REASONING_EFFORTS.map(e => e.id));
+export function normEffort(v) {
+    const e = String(v ?? '').trim().toLowerCase();
+    return EFFORT_IDS.has(e) ? e : '';
+}
+
+const STRING_EFFORT_SOURCES = new Set(['xai', 'aimlapi', 'pollinations', 'perplexity', 'cometapi', 'electronhub', 'chutes']);
+
+/**
+ * Build the Chat Completion payload override for a per-role thinking effort setting.
+ * Returns null when the role follows its preset/API default ('').
+ * Uses null (never undefined) to clear reasoning_effort so ChatCompletionService.createRequestData
+ * keeps the key and overrides any preset value before sending to ST / TauriTavern.
+ * @param {string} effort
+ * @param {{source?:string, model?:string}} [meta]
+ * @returns {{include_reasoning:boolean, reasoning_effort:string|null}|null}
+ */
+export function reasoningOverride(effort, { source = '', model = '' } = {}) {
+    const e = normEffort(effort);
+    if (!e) return null;
+    if (e === 'off') return { include_reasoning: false, reasoning_effort: null };
+
+    const src = String(source ?? '').trim().toLowerCase();
+    const mod = String(model ?? '').trim().toLowerCase();
+
+    const mapOpenAI = () => {
+        if (e === 'auto') return null;
+        if (e === 'min') {
+            if (/^gpt-5\.(4|5|6)/.test(mod)) return 'none';
+            if (/^gpt-5/.test(mod)) return 'min';
+            return 'low';
+        }
+        if (e === 'max') {
+            if (/^gpt-6-astra/.test(mod)) return 'max';
+            if (/^gpt-5\.6/.test(mod)) return 'xhigh';
+            return 'high';
+        }
+        return e;
+    };
+
+    let mapped;
+    if (src === 'deepseek') {
+        // Both ST and TauriTavern DeepSeek backends accept low / high / max (and omit on auto);
+        // ST also requires include_reasoning: true or it sends thinking: disabled and drops reasoning_effort.
+        mapped = e === 'auto' ? null : (e === 'min' || e === 'low') ? 'low' : e === 'max' ? 'max' : 'high';
+    } else if (src === 'fireworks' || src === 'openrouter') {
+        mapped = e === 'auto' ? null : e === 'min' ? 'low' : e;
+    } else if (src === 'openai' || src === 'azure_openai') {
+        mapped = mapOpenAI();
+    } else if (src === 'custom') {
+        if (e === 'auto') mapped = null;
+        else if (/^koboldcpp\//.test(mod)) mapped = e === 'min' ? 'minimal' : e === 'max' ? 'xhigh' : e;
+        else if (/^(gpt-5|gpt-6|o[134])/.test(mod)) mapped = mapOpenAI();
+        else mapped = e === 'min' ? 'low' : e;
+    } else if (STRING_EFFORT_SOURCES.has(src)) {
+        mapped = e === 'auto' ? null : e === 'min' ? 'low' : e === 'max' ? 'high' : e;
+    } else {
+        // Claude, Google (makersuite/vertexai), NanoGPT, Z.AI, MiniMax, Moonshot, or unknown: backend translates.
+        mapped = e;
+    }
+
+    return { include_reasoning: true, reasoning_effort: mapped };
+}
+
 /** One-line Thai summary of the latest successful call (numbers only, no content). */
 export function formatCallStat(last, roleName) {
     if (!last || typeof last !== 'object') return '';
     const sec = ((Number(last.ms) || 0) / 1000).toFixed(1);
-    const via = last.label ? ` (${last.label}${last.backup ? ' สำรอง' : ''})` : '';
+    const eff = normEffort(last.effort);
+    const viaParts = [];
+    if (last.label) viaParts.push(`${last.label}${last.backup ? ' สำรอง' : ''}`);
+    if (eff) viaParts.push(eff);
+    const via = viaParts.length ? ` (${viaParts.join(' · ')})` : '';
     const rChars = Number(last.reasoningChars) || 0;
     const oChars = Number(last.outChars) || 0;
     const reason = rChars > 0
@@ -372,6 +451,7 @@ export function formatCallStat(last, roleName) {
 export function formatCallDiag(call) {
     if (!call || typeof call !== 'object') return '';
     const sec = ((Number(call.ms) || 0) / 1000).toFixed(1);
+    const eff = normEffort(call.effort);
     const rChars = Number(call.reasoningChars) || 0;
     const oChars = Number(call.outChars) || 0;
     const reason = rChars > 0
@@ -379,7 +459,7 @@ export function formatCallDiag(call) {
         : call.reasoningSeen
             ? 'reason none'
             : 'reason hidden (main API)';
-    return `${sec}s · ${reason} · out ${oChars}c (~${approxTokens(oChars)}t)`;
+    return `${sec}s${eff ? ` · effort ${eff}` : ''} · ${reason} · out ${oChars}c (~${approxTokens(oChars)}t)`;
 }
 
 /**
@@ -403,6 +483,7 @@ export function apiErrorText(e) {
         [/insufficient balance|insufficient_quota|\b402\b|billing|credit/i, 'เครดิตในบัญชี API หมด'],
         [/rate.?limit|too many requests|\b429\b/i, 'ส่งถี่เกินไป รอสักครู่แล้วลองใหม่'],
         [/overload|\b503\b|server busy/i, 'เซิร์ฟเวอร์ผู้ให้บริการไม่ว่าง ลองใหม่อีกครั้ง'],
+        [/reasoning.?effort|thinking.?level|unsupported.*effort/i, 'โมเดลหรือค่ายนี้ไม่รับระดับการคิดที่เลือก ลองเปลี่ยน "ระดับการคิด" เป็น "ตามพรีเซ็ต" หรือระดับอื่น'],
         [/max_tokens|maximum context|context length|too long/i, 'ข้อความยาวเกินหรือ "คำตอบสูงสุด" เกินที่โมเดลรับได้ ลองลด "เนื้อเรื่องที่ส่งให้ผู้ทอชะตา" หรือ "คำตอบสูงสุด" ในหน้าตั้งค่า'],
         [/ไม่ตอบภายใน \d+ วินาที/, 'โมเดลที่คิดก่อนตอบ เช่น DeepSeek v4 pro อาจคิดนานหลายนาทีเมื่อแชทยาว: เพิ่ม "รอคำตอบนานสุด" ในหน้าตั้งค่า > ขั้นสูง หรือใช้โมเดลที่เร็วกว่าเป็นผู้ทอชะตา/สำรอง · ระหว่างรออย่าสลับแอปหรือล็อกจอนาน'],
         [/ตอบไม่เป็น JSON/, 'โมเดลตอบเป็นข้อความธรรมดาแทน JSON: กด "ลองใหม่" ได้เลย ถ้าเป็นซ้ำ ดู preset ของ profile นี้ว่ามีคำสั่งให้เขียนเป็นนิยายเสมอหรือไม่ หรือใช้โมเดลอื่นเป็นผู้ทอชะตา/สำรอง'],

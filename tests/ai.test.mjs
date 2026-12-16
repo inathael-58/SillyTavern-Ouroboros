@@ -92,3 +92,79 @@ test('main API marks reasoning hidden unless inline <think> tags are present', a
     assert.equal(inline.reasoningSeen, true);
 });
 
+test('ask() sends per-role reasoning_effort override on one Connection Profile and skips Text Completion', async () => {
+    fakeStorage();
+    const calls = [];
+    globalThis.SillyTavern = {
+        getContext: () => ({
+            CONNECT_API_MAP: {
+                deepseek: { selected: 'openai', source: 'deepseek' },
+                koboldcpp: { selected: 'textgenerationwebui', type: 'koboldcpp' },
+            },
+            ConnectionManagerRequestService: {
+                getSupportedProfiles: () => [
+                    { id: 'ds', name: 'DeepSeek', api: 'deepseek', model: 'deepseek-v4-pro' },
+                    { id: 'tc', name: 'Local', api: 'koboldcpp', model: 'local' },
+                ],
+                sendRequest: async (...args) => {
+                    calls.push(args);
+                    return { content: '{"ok":true}', reasoning: 'thought' };
+                },
+            },
+        }),
+    };
+
+    const scout = await ask({ role: 'scout', source: 'ds', effort: 'high', system: 's', user: 'u', maxTokens: 100, timeoutSec: 5, accept: JSON.parse });
+    const arch = await ask({ role: 'architect', source: 'ds', effort: 'max', system: 's', user: 'u', maxTokens: 100, timeoutSec: 5, accept: JSON.parse });
+    const off = await ask({ role: 'scout', source: 'ds', effort: 'off', system: 's', user: 'u', maxTokens: 100, timeoutSec: 5, accept: JSON.parse });
+    const preset = await ask({ role: 'scout', source: 'ds', effort: '', system: 's', user: 'u', maxTokens: 100, timeoutSec: 5, accept: JSON.parse });
+    const textComp = await ask({ role: 'scout', source: 'tc', effort: 'max', system: 's', user: 'u', maxTokens: 100, timeoutSec: 5, accept: JSON.parse });
+
+    assert.deepEqual(calls[0][4], { include_reasoning: true, reasoning_effort: 'high' });
+    assert.deepEqual(calls[1][4], { include_reasoning: true, reasoning_effort: 'max' });
+    assert.deepEqual(calls[2][4], { include_reasoning: false, reasoning_effort: null });
+    assert.equal(calls[3].length, 4, 'preset default does not pass overridePayload');
+    assert.equal(calls[4].length, 4, 'text completion profile does not receive chat-completion overridePayload');
+
+    assert.equal(scout.effort, 'high');
+    assert.equal(arch.effort, 'max');
+    assert.equal(off.effort, 'off');
+    assert.equal(preset.effort, undefined);
+    assert.equal(textComp.effort, undefined);
+    assert.equal(usageToday().roles.architect.last.effort, 'max');
+});
+
+test('ask() overrides main API reasoning_effort via CHAT_COMPLETION_SETTINGS_READY and cleans up listener', async () => {
+    fakeStorage();
+    const listeners = new Set();
+    const captured = [];
+    globalThis.SillyTavern = {
+        getContext: () => ({
+            mainApi: 'openai',
+            chatCompletionSettings: { chat_completion_source: 'deepseek', deepseek_model: 'deepseek-v4-pro' },
+            eventTypes: { CHAT_COMPLETION_SETTINGS_READY: 'cc_ready' },
+            eventSource: {
+                on: (_ev, fn) => listeners.add(fn),
+                removeListener: (_ev, fn) => listeners.delete(fn),
+            },
+            generateRaw: async () => {
+                const payload = { include_reasoning: false, reasoning_effort: 'low' };
+                for (const fn of [...listeners]) fn(payload);
+                captured.push(payload);
+                return '{"ok":true}';
+            },
+        }),
+    };
+
+    const res = await ask({ role: 'architect', source: 'main', effort: 'max', system: 's', user: 'u', maxTokens: 100, timeoutSec: 5, accept: JSON.parse });
+    assert.equal(res.effort, 'max');
+    assert.deepEqual(captured[0], { include_reasoning: true, reasoning_effort: 'max' });
+    assert.equal(listeners.size, 0, 'listener removed after call');
+
+    const off = await ask({ role: 'scout', source: 'main', effort: 'off', system: 's', user: 'u', maxTokens: 100, timeoutSec: 5, accept: JSON.parse });
+    assert.equal(off.effort, 'off');
+    assert.deepEqual(captured[1], { include_reasoning: false });
+    assert.equal(listeners.size, 0, 'listener removed after off call');
+});
+
+

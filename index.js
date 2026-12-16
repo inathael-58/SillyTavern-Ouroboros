@@ -10,11 +10,11 @@ import { profiles, sourceLabel, usageToday } from './ai.js';
 import { initLauncher, renderLauncher, updateLauncher, resetLauncherPos, launcherLook, launcherEdge, LAUNCH_POS_DEFAULT, LAUNCH_SIZE } from './launcher.js';
 import { diag, runDiagnostics } from './diag.js';
 import { ouroMark } from './icon.js';
-import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressOf, stats, sizeOf, phaseInfo, carryState, followSwipe, apiNote, errorWithApi, formatCallStat, formatCallDiag } from './lib.js';
+import { normalizeState, buildInjection, trimToChat, DEFAULT_TEMPLATE, progressOf, stats, sizeOf, phaseInfo, carryState, followSwipe, apiNote, errorWithApi, formatCallStat, formatCallDiag, REASONING_EFFORTS, normEffort } from './lib.js';
 
 const MODULE = 'ouroboros';
 const LOG = '[Ouroboros]';
-const VERSION = '0.7.16'; // ให้ตรงกับ manifest.json เสมอ
+const VERSION = '0.7.17'; // ให้ตรงกับ manifest.json เสมอ
 const BASE_URL = new URL('.', import.meta.url);
 const FILES = ['index.js', 'lib.js', 'engine.js', 'panel.js', 'ai.js', 'diag.js', 'launcher.js', 'theme-palette.js', 'style.css', 'manifest.json'];
 
@@ -25,6 +25,8 @@ const DEFAULTS = {
     enabled: true,
     scoutSource: 'main',
     architectSource: 'main',
+    scoutEffort: '',        // '' = preset default | off | auto | min | low | medium | high | max
+    architectEffort: '',
     every: 0,               // 0 = ตามขนาดแผน
     depth: 3,
     role: ROLE.SYSTEM,
@@ -284,6 +286,10 @@ function sourceOptions(cur, withNone = false) {
     if (cur && !list.some(p => p.id === cur)) list.push({ id: cur, name: sourceLabel(cur) });
     return list.map(p => `<option value="${esc(p.id)}" ${p.id === cur ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
 }
+function effortOptions(cur) {
+    const v = normEffort(cur);
+    return REASONING_EFFORTS.map(e => `<option value="${esc(e.id)}" ${e.id === v ? 'selected' : ''}>${esc(e.label)}</option>`).join('');
+}
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function mountSettings() {
@@ -301,9 +307,11 @@ function mountSettings() {
 
       <h5>โมเดล</h5>
       <div class="ouro-set-row"><span>ผู้เก็บปม</span><select id="ouro_scout_src" class="text_pole"></select></div>
-      <small class="ouro-set-hint">อ่านข้อความล่าสุดแล้วดึงปม ทำทุกครั้งที่บอทตอบ ใช้โมเดลถูกและเร็วได้</small>
+      <div class="ouro-set-row"><span>ระดับการคิด (เก็บปม)</span><select id="ouro_scout_effort" class="text_pole">${effortOptions(s.scoutEffort)}</select></div>
+      <small class="ouro-set-hint">อ่านข้อความล่าสุดแล้วดึงปม ทำทุกครั้งที่บอทตอบ ใช้โมเดลถูกและเร็ว หรือลดระดับการคิดลงได้</small>
       <div class="ouro-set-row"><span>ผู้ทอชะตา</span><select id="ouro_arch_src" class="text_pole"></select></div>
-      <small class="ouro-set-hint">เขียน ให้คะแนน ตัด และล็อกชะตา ทำห่าง ๆ ควรใช้โมเดลเก่งที่สุดที่มี · เลือกได้จาก Connection Profile ของ ST</small>
+      <div class="ouro-set-row"><span>ระดับการคิด (ทอชะตา)</span><select id="ouro_arch_effort" class="text_pole">${effortOptions(s.architectEffort)}</select></div>
+      <small class="ouro-set-hint">เขียน ให้คะแนน ตัด และล็อกชะตา ทำห่าง ๆ ควรใช้โมเดลเก่งที่สุดที่มี · ใช้ Connection Profile เดียวกันแต่แยกระดับการคิดได้ (เช่น เก็บปม high · ทอชะตา max) · มีผลกับ Chat Completion</small>
       <div class="ouro-set-row"><span>ผู้เก็บปม สำรอง</span><select id="ouro_scout_bak" class="text_pole"></select></div>
       <div class="ouro-set-row"><span>ผู้ทอชะตา สำรอง</span><select id="ouro_arch_bak" class="text_pole"></select></div>
       <small class="ouro-set-hint">ใช้เมื่อโมเดลหลักปฏิเสธ (กำแพงศีลธรรม) ตอบว่าง หรือเรียกไม่สำเร็จ เช่น หลักเป็น GPT สำรองเป็น DeepSeek สำหรับฉากหนัก</small>
@@ -382,7 +390,9 @@ function mountSettings() {
     $('#ouro_enabled').on('change', function () { settings().enabled = this.checked; saveSettings(); refresh(); });
     $('#ouro_open').on('click', () => openPanel());
     $('#ouro_scout_src').on('change', function () { settings().scoutSource = this.value; saveSettings(); });
+    $('#ouro_scout_effort').on('change', function () { settings().scoutEffort = normEffort(this.value); saveSettings(); });
     $('#ouro_arch_src').on('change', function () { settings().architectSource = this.value; saveSettings(); });
+    $('#ouro_arch_effort').on('change', function () { settings().architectEffort = normEffort(this.value); saveSettings(); });
     $('#ouro_scout_bak').on('change', function () { settings().scoutBackup = this.value; saveSettings(); });
     $('#ouro_arch_bak').on('change', function () { settings().architectBackup = this.value; saveSettings(); });
     $('#ouro_norush').on('change', function () { settings().noRush = this.checked; saveSettings(); });
@@ -480,6 +490,7 @@ function settingsSummary() {
     const u = usageToday().roles;
     return JSON.stringify({
         enabled: s.enabled, scout: sourceLabel(s.scoutSource), architect: sourceLabel(s.architectSource),
+        effort: [s.scoutEffort || 'preset', s.architectEffort || 'preset'],
         backups: [s.scoutBackup ? sourceLabel(s.scoutBackup) : '-', s.architectBackup ? sourceLabel(s.architectBackup) : '-'],
         noRush: s.noRush, every: s.every, depth: s.depth, role: s.role, budget: s.architectBudget, templateLen: String(s.template ?? '').length,
         ...(u.architect?.last ? { lastArchitect: formatCallDiag(u.architect.last) } : {}),
