@@ -42,9 +42,12 @@ export const PHASE_IDS = PHASES.map(p => p.id);
 export const phaseInfo = id => PHASES.find(p => p.id === id) ?? PHASES[0];
 export const phaseIndex = id => Math.max(0, PHASE_IDS.indexOf(id));
 
-/** Phase for a progress value (0–1+), with the Architect's pacing shift (−0.1…0.1). */
+export const SHIFT_FAST_MIN = -0.1;
+export const SHIFT_SLOW_MAX = 0.25;
+
+/** Phase for a progress value (0–1+), with the Architect's pacing shift (−0.1…0.25). */
 export function phaseAt(progress, shift = 0) {
-    const p = Math.max(0, Number(progress) || 0) - clamp(Number(shift) || 0, -0.1, 0.1);
+    const p = Math.max(0, Number(progress) || 0) - clamp(Number(shift) || 0, SHIFT_FAST_MIN, SHIFT_SLOW_MAX);
     let cur = PHASES[0];
     for (const ph of PHASES) if (p >= ph.from) cur = ph;
     return cur.id;
@@ -547,6 +550,7 @@ export function newState(o = {}, rand = Math.random) {
         fates: [],
         nextSeed: 1,
         beat: '',
+        beatDone: null,
         focus: [],
         secrets: [],
         shift: 0,
@@ -658,7 +662,7 @@ export function spawnRoom(st, prog, layer) {
 // ---------------------------------------------------------------- a weave follows the reply it read
 
 /** What a weave (and the Scout before it) changes. The player's own settings (moods, protections, finale…) are not here. */
-const WOVEN = ['fates', 'seeds', 'secrets', 'tensions', 'threads', 'hooks', 'beat', 'focus', 'shift', 'cycle', 'past', 'arc', 'arcFloor', 'arcSummaryDraft',
+const WOVEN = ['fates', 'seeds', 'secrets', 'tensions', 'threads', 'hooks', 'beat', 'beatDone', 'focus', 'shift', 'cycle', 'past', 'arc', 'arcFloor', 'arcSummaryDraft',
     'history', 'lastArchitectAt', 'lastWeave', 'lastPhase', 'cutPending', 'lockHold', 'quiet', 'scanned', 'lastScoutAt', 'passes', 'leaks'];
 const MAX_SWIPE_PLANS = 4;
 
@@ -755,9 +759,18 @@ export function onScreen(chat, ref) {
     return (ref.swipeId ?? 0) === cur;
 }
 
+/** Latest on-screen evolution of a seed (text/question), or null if untouched. */
+function latestSeedUpdate(chat, s) {
+    if (!Array.isArray(s?.updates) || !s.updates.length) return null;
+    for (let i = s.updates.length - 1; i >= 0; i--) {
+        if (onScreen(chat, s.updates[i])) return s.updates[i];
+    }
+    return null;
+}
+
 /**
  * Seeds as they stand on screen now: dormant (from a swiped-away reply) ones left out,
- * paid seeds whose payoff was swiped away count as open again.
+ * paid seeds whose payoff was swiped away count as open again, and swipe-safe updates apply.
  */
 export function liveSeeds(st, chat) {
     const out = [];
@@ -765,23 +778,31 @@ export function liveSeeds(st, chat) {
         if (s.status === 'dropped') continue;
         if (!onScreen(chat, s)) continue;
         const paid = s.status === 'paid' && onScreen(chat, s.paidBy);
-        out.push({ ...s, status: paid ? 'paid' : 'open' });
+        const up = latestSeedUpdate(chat, s);
+        out.push({
+            ...s,
+            text: up?.text || s.text,
+            question: up?.question || s.question,
+            status: paid ? 'paid' : 'open',
+        });
     }
     return out;
 }
 
-/** Remove seeds and payoffs that point past the end of the chat (deleted messages, branches). */
+/** Remove seeds, updates, beat completion and payoffs that point past the end of the chat (deleted messages, branches). */
 export function trimToChat(st, chat) {
     const len = chat?.length ?? 0;
     const before = st.seeds.length;
+    const past = r => r && Number.isInteger(r.msgId) && r.msgId >= len;
     st.seeds = st.seeds.filter(s => !Number.isInteger(s.msgId) || s.msgId < len);
     for (const s of st.seeds) {
-        if (s.status === 'paid' && s.paidBy && Number.isInteger(s.paidBy.msgId) && s.paidBy.msgId >= len) {
+        if (s.status === 'paid' && past(s.paidBy)) {
             s.status = 'open';
             s.paidBy = null;
         }
+        if (Array.isArray(s.updates)) s.updates = s.updates.filter(u => !past(u));
     }
-    const past = r => r && Number.isInteger(r.msgId) && r.msgId >= len;
+    if (past(st.beatDone)) st.beatDone = null;
     for (const sec of st.secrets ?? []) {
         if (Array.isArray(sec.clues)) sec.clues = sec.clues.filter(c => !past(c));
         if (Array.isArray(sec.learned)) sec.learned = sec.learned.filter(l => !past(l));
@@ -804,7 +825,12 @@ export function acceptSeedItems(items, max) {
 
 /** Add seeds found by the Scout. Skips near-duplicates. Returns the added seeds. */
 export function addSeeds(st, items, ref, phase) {
-    const known = new Set(st.seeds.filter(s => s.status !== 'dropped').map(s => normText(s.text)));
+    const known = new Set();
+    for (const s of st.seeds) {
+        if (s.status === 'dropped') continue;
+        known.add(normText(s.text));
+        for (const u of s.updates ?? []) known.add(normText(u.text));
+    }
     const added = [];
     for (const it of items ?? []) {
         const text = String(it?.text ?? '').trim().slice(0, 240);
@@ -829,6 +855,51 @@ export function addSeeds(st, items, ref, phase) {
         added.push(seed);
     }
     return added;
+}
+
+/**
+ * Record swipe-safe developments on existing open seeds (e.g. a sealed letter was opened and revealed a key).
+ * Keeps the original seed id, setup phase and fate links; swiping the reply away reverts to the prior wording.
+ */
+export function updateSeeds(st, chat, items, ref, max = 2) {
+    if (!Array.isArray(items) || !items.length || !ref || !Number.isInteger(ref.msgId)) return 0;
+    const at = { msgId: ref.msgId, swipeId: ref.swipeId ?? 0 };
+    const seen = new Set();
+    let n = 0;
+    for (const it of items) {
+        if (n >= max) break;
+        const id = String(it?.id ?? '').trim();
+        const text = String(it?.text ?? '').trim().slice(0, 240);
+        const question = str(it?.question, 200);
+        if (!id || !text || seen.has(id)) continue;
+        const s = st.seeds.find(x => x.id === id);
+        if (!s || s.status !== 'open' || !onScreen(chat, s)) continue;
+        if (Number.isInteger(s.msgId) && s.msgId >= at.msgId) continue;
+        const cur = latestSeedUpdate(chat, s);
+        const curText = cur?.text || s.text;
+        const curQ = cur?.question || s.question || '';
+        if (normText(text) === normText(curText) && (!question || normText(question) === normText(curQ))) continue;
+        seen.add(id);
+        s.updates = Array.isArray(s.updates) ? s.updates : [];
+        if (s.updates.some(u => u.msgId === at.msgId && (u.swipeId ?? 0) === at.swipeId)) continue;
+        s.updates.push({ text, question: question || curQ, ...at });
+        if (s.updates.length > 6) s.updates.shift();
+        n++;
+    }
+    return n;
+}
+
+/** True when the Architect's current beat has not been completed on screen yet. */
+export function beatActive(st, chat) {
+    return Boolean(String(st?.beat ?? '').trim() && !(st.beatDone && onScreen(chat, st.beatDone)));
+}
+
+/** Mark the current beat as played out on screen (swipe-safe). Returns true when newly marked. */
+export function applyScoutBeat(st, out, ref) {
+    if (out?.beatDone !== true || !String(st?.beat ?? '').trim()) return false;
+    if (!ref || !Number.isInteger(ref.msgId)) return false;
+    st.beatDone = { msgId: ref.msgId, swipeId: ref.swipeId ?? 0 };
+    return true;
 }
 
 /** Mark seeds as paid off by the message ref. Only open, on-screen seeds count. */
@@ -986,7 +1057,11 @@ export function applyArchitect(st, out, { at, prog, noRush = false }) {
         if (r) res.locked.push(r);
     }
 
-    if (typeof out.beat === 'string') st.beat = str(out.beat, 400);
+    if (typeof out.beat === 'string') {
+        const nextBeat = str(out.beat, 400);
+        if (nextBeat !== st.beat || !nextBeat) st.beatDone = null;
+        st.beat = nextBeat;
+    }
     // seeds the story has moved on from: they stop being sent (the player's own and pinned ones never fade)
     if (Array.isArray(out.stale)) {
         const used = new Set(st.fates.filter(f => f.status === 'alive' || f.status === 'locked').flatMap(f => f.needs ?? []));
@@ -1000,8 +1075,8 @@ export function applyArchitect(st, out, { at, prog, noRush = false }) {
     if (Array.isArray(out.tensions)) mergeTensions(st, out.tensions);
     if (Array.isArray(out.focus)) st.focus = strList(out.focus, 3).filter(id => st.seeds.some(s => s.id === id));
     if (Array.isArray(out.secrets)) mergeSecrets(st, out.secrets);
-    if (out.pace === 'slower') st.shift = clamp((st.shift || 0) + 0.05, -0.1, 0.1);
-    else if (out.pace === 'faster' && !noRush) st.shift = clamp((st.shift || 0) - 0.05, -0.1, 0.1);
+    if (out.pace === 'slower') st.shift = clamp((st.shift || 0) + 0.05, SHIFT_FAST_MIN, SHIFT_SLOW_MAX);
+    else if (out.pace === 'faster' && !noRush) st.shift = clamp((st.shift || 0) - 0.05, SHIFT_FAST_MIN, SHIFT_SLOW_MAX);
     if (typeof out.arcSummary === 'string' && out.arcSummary.trim()) st.arcSummaryDraft = str(out.arcSummary, 600);
     st.lastArchitectAt = at;
     return res;
@@ -1010,7 +1085,7 @@ export function applyArchitect(st, out, { at, prog, noRush = false }) {
 // ---------------------------------------------------------------- secrets of locked fates
 
 /**
- * A secret: { id, text, layer, arc, hiddenFrom[], when, changes, clueIdeas[],
+ * A secret: { id, text, layer, arc, stage: 'crisis'|'climax', hiddenFrom[], when, changes, clueIdeas[],
  *             clues: [{text, msgId, swipeId}], learned: [{who, msgId, swipeId}], revealed: {msgId, swipeId}|null }
  * Clues, learned and revealed are tied to the reply that showed them, like seeds: swipe that reply
  * away and they no longer count.
@@ -1023,6 +1098,7 @@ export function normSecret(x, st) {
         text: str(x?.text, 300),
         layer,
         arc: layer === 'arc' ? (Number.isInteger(x?.arc) ? x.arc : st?.arc?.index ?? 1) : null,
+        stage: String(x?.stage ?? '').toLowerCase() === 'crisis' ? 'crisis' : 'climax',
         hiddenFrom: strList(x?.hiddenFrom, 8),
         when: str(x?.when, 300),
         changes: str(x?.changes, 300),
@@ -1039,7 +1115,7 @@ function nextSecretId(list) {
 }
 
 /**
- * Merge the Architect's secrets. Known ids are refined (hidden-from, timing, consequences, clue ideas);
+ * Merge the Architect's secrets. Known ids are refined (stage, hidden-from, timing, consequences, clue ideas);
  * a secret's text never changes; new ones get the next id; nothing is dropped, revealed ones stay.
  */
 export function mergeSecrets(st, list) {
@@ -1050,6 +1126,7 @@ export function mergeSecrets(st, list) {
         if (!x || typeof x !== 'object') continue;
         const found = x.id && cur.find(s => s.id === String(x.id));
         if (found) {
+            if (x.stage !== undefined) found.stage = String(x.stage).toLowerCase() === 'crisis' ? 'crisis' : 'climax';
             if (x.hiddenFrom) found.hiddenFrom = strList(x.hiddenFrom, 8);
             if (x.when) found.when = str(x.when, 300);
             if (x.changes) found.changes = str(x.changes, 300);
@@ -1143,7 +1220,7 @@ export function lockIfDue(st, prog, layer, at) {
     const live = alive(st, layer);
     if (!live.length) return null;
     const point = lockPoint(st, layer);
-    const p = layerProgress(st, prog, layer);
+    const p = Math.max(0, layerProgress(st, prog, layer) - clamp(Number(st.shift) || 0, 0, SHIFT_SLOW_MAX));
     const due = point != null && p >= point;
     const lastOne = live.length === 1 && p >= SPAWN_UNTIL && !st.cutPending;
     if (!due && !lastOne) return null;
@@ -1252,6 +1329,7 @@ export function newCycle(st, chat) {
     st.arcFloor = 0;
     st.shift = 0;
     st.beat = '';
+    st.beatDone = null;
     st.focus = [];
     st.secrets = [];
     st.lastArchitectAt = -1;
@@ -1273,9 +1351,9 @@ export function pickFocus(st, chat, prog, max = 3) {
     const out = [];
     for (const id of st.focus ?? []) if (byId.has(id) && out.length < max) out.push(byId.get(id));
     if (!out.length) {
-        // no Architect pick yet: seeds that serve the most living fates, user seeds first, oldest first
+        // no Architect pick yet: seeds that serve the most living fates, user seeds first, herrings last, oldest first
         const aliveIds = new Set(st.fates.filter(f => f.status === 'alive' || f.status === 'locked').map(f => f.id));
-        const rank = s => (s.user ? 10 : 0) + (s.fates ?? []).filter(id => aliveIds.has(id)).length;
+        const rank = s => (s.user ? 10 : 0) + (s.fates ?? []).filter(id => aliveIds.has(id)).length - (s.herring ? 1 : 0);
         const sorted = [...live].sort((a, b) => rank(b) - rank(a) || (a.msgId ?? 0) - (b.msgId ?? 0));
         for (const s of sorted) if (out.length < Math.min(max, 2)) out.push(s);
     }
@@ -1287,7 +1365,7 @@ export function pickFocus(st, chat, prog, max = 3) {
     return out;
 }
 
-/** Locked truths: held back, free to come out (climax of their layer), or already out. */
+/** Locked truths: held back, free to come out (at their stage: crisis or climax of their layer), or already out. */
 export function secretsByTiming(st, prog, chat = []) {
     const hold = [];
     const free = [];
@@ -1295,7 +1373,8 @@ export function secretsByTiming(st, prog, chat = []) {
     for (const v of activeSecrets(st, chat)) {
         if (v.revealed) { revealed.push(v); continue; }
         const ph = v.layer === 'arc' ? prog.arcPhase : prog.mainPhase;
-        (phaseIndex(ph) >= phaseIndex('climax') ? free : hold).push(v);
+        const openAt = v.stage === 'crisis' ? 'crisis' : 'climax';
+        (phaseIndex(ph) >= phaseIndex(openAt) ? free : hold).push(v);
     }
     return { hold, free, revealed };
 }
@@ -1326,7 +1405,7 @@ export function buildInjection(st, chat, template = DEFAULT_TEMPLATE, { player =
     if (tone) phase += `\n${tone}`;
     const mood = moodLine(st.moods, 'writer');
     if (mood) phase += `\n${mood}`;
-    let beat = st.beat ? `Next beat: ${st.beat}` : '';
+    let beat = beatActive(st, chat) ? `Next beat: ${st.beat}` : '';
     if (st.shape === 'sandbox' && st.hooks?.length) beat = `Hooks the world could offer (the player may take or ignore them; never force one):\n${st.hooks.map(h => `- ${h}`).join('\n')}`;
     const focus = pickFocus(st, chat, prog);
     const seeds = focus.length ? `Threads worth picking up (weave them in subtly, no exposition):\n${focus.map(s => `- ${s.text}`).join('\n')}` : '';
@@ -1526,7 +1605,14 @@ export function carryState(prev, prevChat, o) {
         .filter(s => s.status !== 'dropped' && onScreen(prevChat, s))
         .map(s => {
             const paid = s.status === 'paid' && onScreen(prevChat, s.paidBy);
-            return { ...s, msgId: null, swipeId: 0, carried: true, status: paid ? 'paid' : 'open', paidBy: paid ? { carried: true } : null };
+            const up = latestSeedUpdate(prevChat, s);
+            return {
+                ...s,
+                text: up?.text || s.text,
+                question: up?.question || s.question,
+                updates: [],
+                msgId: null, swipeId: 0, carried: true, status: paid ? 'paid' : 'open', paidBy: paid ? { carried: true } : null,
+            };
         });
     for (const f of st.fates) {
         if (Number.isInteger(f.lockedAt)) f.lockedAt = 0;
@@ -1539,6 +1625,7 @@ export function carryState(prev, prevChat, o) {
         learned: carry(sec.learned),
         revealed: sec.revealed && onScreen(prevChat, sec.revealed) ? { msgId: null, swipeId: 0 } : null,
     }));
+    st.beatDone = st.beatDone && onScreen(prevChat, st.beatDone) ? { msgId: null, swipeId: 0 } : null;
     st.scanned = [];
     st.lastArchitectAt = -1;
     st.lastScoutAt = -1;
@@ -1680,12 +1767,25 @@ export function markShown(st, seeds) {
     for (const x of st.seeds) if (ids.has(x.id)) x.lastShown = st.passes;
 }
 
-/** Open seeds the Scout checks new ones against: the player's own plus the newest, at most `cap`. */
+/**
+ * Open seeds the Scout checks new ones, updates and payoffs against (at most `cap`):
+ * 1. player's own and pinned;
+ * 2. current focus seeds (what the writer was just told to touch);
+ * 3. seeds linked to a locked fate, or setup seeds tied to a living fate (so climax payoffs are never invisible);
+ * 4. the newest open seeds fill the rest.
+ */
 export function seedsForScout(st, chat, cap = 30) {
     const open = liveSeeds(st, chat).filter(s => s.status === 'open' && !s.faded);
-    const user = open.filter(s => s.user || s.pinned);
-    const rest = open.filter(s => !s.user && !s.pinned).sort((a, b) => seedOrder(b) - seedOrder(a));
-    const keep = new Set([...user, ...rest].slice(0, cap).map(s => s.id));
+    const focus = new Set(st.focus ?? []);
+    const lockedIds = new Set(st.fates.filter(f => f.status === 'locked').map(f => f.id));
+    const aliveIds = new Set(st.fates.filter(f => f.status === 'alive' || f.status === 'locked').map(f => f.id));
+    const lockedOrSetup = s => (s.fates ?? []).some(id => lockedIds.has(id)) || (s.phase === 'setup' && (s.fates ?? []).some(id => aliveIds.has(id)));
+    const keep = new Set();
+    const take = list => { for (const x of list) { if (keep.size >= cap) break; keep.add(x.id); } };
+    take(open.filter(s => s.user || s.pinned));
+    take(open.filter(s => !keep.has(s.id) && focus.has(s.id)));
+    take(open.filter(s => !keep.has(s.id) && lockedOrSetup(s)).sort((a, b) => seedOrder(b) - seedOrder(a)));
+    take(open.filter(s => !keep.has(s.id)).sort((a, b) => seedOrder(b) - seedOrder(a)));
     return open.filter(s => keep.has(s.id));
 }
 

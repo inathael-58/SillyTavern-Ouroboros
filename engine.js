@@ -6,8 +6,8 @@
 
 import { ask } from './ai.js';
 import {
-    SIZES, sizeOf, PHASES, phaseInfo, progressOf, lockPoint, layerProgress, layers, alive, lockedFate, spawnRoom,
-    liveSeeds, addSeeds, paySeeds, trimToChat, applyArchitect, advanceArc, countBotSince, recentTranscript, scoutBudget, moodTones, moodLine,
+    SIZES, sizeOf, PHASES, phaseInfo, progressOf, lockPoint, layerProgress, layers, alive, lockedFate, spawnRoom, SHIFT_SLOW_MAX,
+    liveSeeds, addSeeds, updateSeeds, paySeeds, beatActive, applyScoutBeat, trimToChat, applyArchitect, advanceArc, countBotSince, recentTranscript, scoutBudget, moodTones, moodLine,
     cleanMessage, parseJsonLoose, SEED_KINDS, secretsByTiming, backfillPlan, backfillUntil, backfillRef,
     applyScoutSecrets, activeSecrets, intensityOf, tonesFor, sameToneBirth, TONES,
     shapeOf, CANON, normProtected, PROTECT_RULES, onStageNames, breaksProtection,
@@ -175,24 +175,37 @@ async function runScout() {
     const heldIds = new Set(timing.hold.map(v => v.id));
     const S = live.length;
     const tens = openTensions(st, chat);
+    const watchingBeat = st.shape !== 'sandbox' && beatActive(st, chat);
+    const exchangeLabel = from < last ? `the latest exchange (messages #${from}–#${last})` : `message #${last}`;
+    const fmtOpenSeed = x => `${x.id}: ${x.text}${x.question ? ` [? ${x.question}]` : ''}`;
+    let step = 2;
+    const extraTasks = [];
+    if (S) {
+        extraTasks.push(`${++step}. For ${exchangeLabel}, about the hidden truths:
+   "clues": a small detail it showed on the page that points at truth n and could also mean something else, as {"n":1,"text":"…"} (most replies carry none);
+   "learned": a character from truth n's hidden-from list who found it out in that exchange, as {"n":1,"who":"Name"};
+   "revealed": numbers of truths the exchange states outright or makes unmistakable to the reader. Hints and foreshadowing do NOT count.`);
+    }
+    if (tens.length) {
+        extraTasks.push(`${++step}. "tension": for ${exchangeLabel}, tensions it clearly made hotter (more at stake, closer to breaking) or cooler (eased, talked through), as [{"n":1,"change":"hotter"|"cooler"}]; most replies move none.`);
+    }
+    if (watchingBeat) {
+        extraTasks.push(`${++step}. "beatDone": true if ${exchangeLabel} already played out or clearly moved past CURRENT BEAT TO WATCH, else false.`);
+    }
     // the parts that change least come first, so a provider that caches a prompt's opening can reuse it
     const user = [
         S ? `HIDDEN TRUTHS OF THIS STORY (numbered; the reader must not learn them before their time):\n${live.map((v, i) => `${i + 1}. ${v.text}${v.unknownTo.length ? ` [hidden from: ${v.unknownTo.join(', ')}]` : ''}`).join('\n')}` : '',
         tens.length ? `TENSIONS IN THE STORY (numbered):\n${tens.map((t, i) => `${i + 1}. ${t.kind === 'inner' ? `${t.sides[0]} torn` : t.sides.join(' vs ')}: ${t.why}`).join('\n')}` : '',
-        open.length ? `OPEN THREADS ALREADY NOTED (id: text):\n${open.map(x => `${x.id}: ${x.text}`).join('\n')}` : 'OPEN THREADS ALREADY NOTED: none',
+        open.length ? `OPEN THREADS ALREADY NOTED (id: text [? open question]):\n${open.map(fmtOpenSeed).join('\n')}` : 'OPEN THREADS ALREADY NOTED: none',
+        watchingBeat ? `CURRENT BEAT TO WATCH:\n${st.beat}` : '',
         `LATEST STORY TEXT:\n${transcript}`,
         `TASK:
-1. List at most 2 NEW loose threads introduced in messages ${targets.map(i => '#' + i).join(', ')}, skipping anything already noted above. Each "text" is one short concrete sentence (at most ~20 words), no interpretation. "msg" is the message number it appeared in.
-2. List the ids of noted threads that these messages clearly resolved or paid off.
-${S ? `3. For message #${last} only, about the hidden truths:
-   "clues": a small detail it showed on the page that points at truth n and could also mean something else, as {"n":1,"text":"…"} (most replies carry none);
-   "learned": a character from truth n's hidden-from list who found it out in that message, as {"n":1,"who":"Name"};
-   "revealed": numbers of truths the message states outright or makes unmistakable to the reader. Hints and foreshadowing do NOT count.
-` : ''}${tens.length ? `4. "tension": for message #${last} only, tensions it clearly made hotter (more at stake, closer to breaking) or cooler (eased, talked through), as [{"n":1,"change":"hotter"|"cooler"}]; most replies move none.
-` : ''}${storyLanguageHint()}
+1. List at most 2 NEW loose threads introduced in messages ${targets.map(i => '#' + i).join(', ')}, skipping anything already noted above (if an already-noted thread merely evolved, use "update" below instead of "new"). Each "text" is one short concrete sentence (at most ~20 words), no interpretation. "msg" is the message number it appeared in.
+2. "paid": ids of noted threads whose open question ${exchangeLabel} clearly resolved or paid off. "update": if ${exchangeLabel} meaningfully advances or complicates an already-noted open thread (without resolving it yet), list [{"id":"s1","text":"…","question":"…"}] instead of adding a duplicate (most replies: []).
+${extraTasks.length ? extraTasks.join('\n') + '\n' : ''}${storyLanguageHint()}
 Answer with JSON only:
-{"new":[{"text":"…","question":"…","kind":"${kinds}","msg":${last}}],"paid":["s1"]${tens.length ? ',"tension":[]' : ''}${S ? ',"clues":[],"learned":[],"revealed":[]' : ''}}
-If nothing qualifies: {"new":[],"paid":[]${S ? ',"clues":[],"learned":[],"revealed":[]' : ''}}`,
+{"new":[{"text":"…","question":"…","kind":"${kinds}","msg":${last}}],"paid":["s1"],"update":[]${tens.length ? ',"tension":[]' : ''}${S ? ',"clues":[],"learned":[],"revealed":[]' : ''}${watchingBeat ? ',"beatDone":false' : ''}}
+If nothing qualifies: {"new":[],"paid":[],"update":[]${S ? ',"clues":[],"learned":[],"revealed":[]' : ''}${watchingBeat ? ',"beatDone":false' : ''}}`,
     ].filter(Boolean).join('\n\n');
 
     const got = await ask({
@@ -202,7 +215,7 @@ If nothing qualifies: {"new":[],"paid":[]${S ? ',"clues":[],"learned":[],"reveal
         accept: out => {
             const j = parseJsonLoose(out);
             if (!j || typeof j !== 'object') throw new Error('ผู้เก็บปมตอบไม่เป็น JSON');
-            return { ...j, new: Array.isArray(j.new) ? j.new : [], paid: Array.isArray(j.paid) ? j.paid : [] };
+            return { ...j, new: Array.isArray(j.new) ? j.new : [], paid: Array.isArray(j.paid) ? j.paid : [], update: Array.isArray(j.update) ? j.update : [] };
         },
         role: 'scout',
     });
@@ -210,19 +223,24 @@ If nothing qualifies: {"new":[],"paid":[]${S ? ',"clues":[],"learned":[],"reveal
     if (host.chatId() !== chatId) return;
     const st2 = host.state();
     if (st2 !== st) return;
+    const ref = { msgId: last, swipeId: chat[last]?.swipe_id ?? 0 };
     let newSeeds = 0;
     for (const it of acceptSeedItems(value.new, 2)) {
         const msgId = targets.includes(Number(it?.msg)) ? Number(it.msg) : last;
         newSeeds += addSeeds(st, [it], { msgId, swipeId: chat[msgId]?.swipe_id ?? 0 }, prog.phase).length;
     }
-    // a quiet stretch (nothing new, no tension moved) eventually asks the Architect to push
-    const moved = applyScoutTensions(st, chat, value, tens, { msgId: last, swipeId: chat[last]?.swipe_id ?? 0 });
-    st.quiet = newSeeds || moved ? 0 : (Number(st.quiet) || 0) + targets.length;
-    paySeeds(st, chat, value.paid, { msgId: last, swipeId: chat[last]?.swipe_id ?? 0 });
+    const updatedSeeds = updateSeeds(st, chat, value.update, ref);
+    const beatHit = watchingBeat && applyScoutBeat(st, value, ref);
+    // a quiet stretch (nothing new, no seed updated, no beat landed, no tension moved) eventually asks the Architect to push
+    const moved = applyScoutTensions(st, chat, value, tens, ref);
+    st.quiet = newSeeds || updatedSeeds || moved || beatHit ? 0 : (Number(st.quiet) || 0) + targets.length;
+    paySeeds(st, chat, value.paid, ref);
     for (const i of targets) st.scanned.push(`${i}:${chat[i]?.swipe_id ?? 0}`);
     if (st.scanned.length > 300) st.scanned = st.scanned.slice(-300);
     st.lastScoutAt = last;
-    const sec = applyScoutSecrets(st, chat, value, live, { msgId: last, swipeId: chat[last]?.swipe_id ?? 0 }, heldIds);
+    const sec = applyScoutSecrets(st, chat, value, live, ref, heldIds);
+    if (updatedSeeds) host.diag(`scout updated ${updatedSeeds} seed(s)`);
+    if (beatHit) host.diag('scout: current beat played out');
     if (sec.clues || sec.learned || sec.revealed.length) host.diag(`secrets: +${sec.clues} clues, +${sec.learned} learned, ${sec.revealed.length} revealed`);
     status.lastOk = { kind: 'scout', at: Date.now(), api: status.api, ms: got.ms, outChars: got.outChars, reasoningChars: got.reasoningChars, reasoningSeen: got.reasoningSeen };
     host.diag(`scout ok: ${formatCallDiag(got)}`);
@@ -258,7 +276,7 @@ async function runBackfill() {
                 ? `STORY SUMMARIES (from earlier in this chat; "#a–b" are message numbers):\n${part.text}`
                 : `STORY TEXT (messages #${part.from}–#${part.to}):\n${recentTranscript(chat, 1e9, part.to + 1, part.from)}`;
             const user = [
-                open.length ? `OPEN THREADS ALREADY NOTED (id: text):\n${open.map(x => `${x.id}: ${x.text}`).join('\n')}` : 'OPEN THREADS ALREADY NOTED: none',
+                open.length ? `OPEN THREADS ALREADY NOTED (id: text [? open question]):\n${open.map(x => `${x.id}: ${x.text}${x.question ? ` [? ${x.question}]` : ''}`).join('\n')}` : 'OPEN THREADS ALREADY NOTED: none',
                 `PART ${i + 1} OF ${est.parts.length}, read in story order.\n${body}`,
                 `TASK:
 ${THREAD_RULES}
@@ -312,24 +330,31 @@ export function architectDue(st, chat, s) {
     if (!st || st.ended) return null;
     const prog = progressOf(st, chat);
     const size = sizeOf(st.size);
+    const slowShift = Math.min(SHIFT_SLOW_MAX, Math.max(0, Number(st.shift) || 0));
     for (const l of layers(st)) {
         // open world: the main story is not born on schedule, it emerges on a later pass
         if (!lockedFate(st, l) && alive(st, l).length === 0 && !(l === 'main' && st.shape === 'sandbox')) return 'birth';
         const point = lockPoint(st, l);
-        if (point != null && !lockedFate(st, l) && layerProgress(st, prog, l) >= point) return 'lock';
+        const effP = Math.max(0, layerProgress(st, prog, l) - slowShift);
+        if (point != null && !lockedFate(st, l) && effP >= point) return 'lock';
     }
     if (st.cutPending) return 'cut';
     const act = activeSecrets(st, chat);
+    const botsSince = countBotSince(chat, st.lastArchitectAt);
     // a locked layer without its notebook (at most once per new bot reply, so a model that won't write it can't loop)
-    if (countBotSince(chat, st.lastArchitectAt) >= 1) for (const l of layers(st)) if (lockedFate(st, l) && !act.some(v => v.layer === l)) return 'secrets';
+    if (botsSince >= 1) for (const l of layers(st)) if (lockedFate(st, l) && !act.some(v => v.layer === l)) return 'secrets';
+    // a major truth just came out on the page: weave the aftermath right away instead of waiting a whole cadence
+    if (botsSince >= 1 && act.some(v => Number.isInteger(v.revealed?.msgId) && v.revealed.msgId > st.lastArchitectAt)) return 'reveal';
     if (size.arcs && prog.arc >= 1 && !(size.arcs !== Infinity && st.arc.index >= size.arcs) && !(size.arcs === Infinity && st.finale)) return 'arc';
     if (st.lastPhase && st.lastPhase !== `${prog.mainPhase}/${prog.phase}`) return 'phase';
-    if (st.lastArchitectAt >= 0 && countBotSince(chat, st.lastArchitectAt) >= 1) {
+    if (st.lastArchitectAt >= 0 && botsSince >= 1) {
         if (!openTensions(st, chat).length) return 'tensions';
         if ((Number(st.quiet) || 0) >= STALL_AFTER) return 'stall';
     }
-    const every = Number(s.every) > 0 ? Number(s.every) : size.every;
-    if (countBotSince(chat, st.lastArchitectAt) >= every) return 'cadence';
+    const baseEvery = Number(s.every) > 0 ? Number(s.every) : size.every;
+    const inEndgame = prog.phase === 'climax' || prog.phase === 'resolution' || prog.mainPhase === 'climax';
+    const every = inEndgame ? Math.max(3, Math.ceil(baseEvery / 2)) : baseEvery;
+    if (botsSince >= every) return 'cadence';
     return null;
 }
 
@@ -440,18 +465,20 @@ async function runArchitect(reason) {
     const untied = untiedSeeds(st, seeds);
     const lockedLays = lays.filter(l => lockedFate(st, l));
     tasks.push(`"seedFates": ${untied.length ? `for each open seed no living fate uses yet (${untied.join(', ')}), the fate ids that could use it ([] if none can yet).` : 'every open seed shown is already tied to a fate.'} Leave the already-tied seeds out unless a link is clearly missing or wrong: their links are kept. Old seeds come round again on later passes: tie one to a fate when it fits.${lockedLays.length ? ` Layer ${lockedLays.map(l => `"${l}"`).join(' and ')} is locked, so its seeds need not stay ambiguous any more: tie a seed to the locked fate only where it clearly pays it off.` : ''}`);
-    tasks.push('"stale": ids of open seeds the story has clearly moved on from and that no possible fate needs; they stop being sent (most passes: none).');
+    const hasHerrings = seeds.some(x => x.herring && x.status === 'open');
+    tasks.push(`"stale": ids of open seeds the story has clearly moved on from and that no possible fate needs; they stop being sent (most passes: none).${hasHerrings ? ' Seeds marked "red herring" belonged to pruned fates: repurpose one for a living fate, weave it into a twist as deliberate misdirection, or mark it "stale".' : ''}`);
     tasks.push('"focus": up to 3 open seed ids the writer should touch soon. Near the climax include at least one seed from the setup phase, so the ending echoes the beginning.');
     if (st.shape === 'sandbox') tasks.push('"hooks": two or three openings the world could offer next (a rumour, a stranger, a strange sight), each one sentence; the player may take or ignore them. Also give "beat" as one sentence, no spoilers.');
     else tasks.push(`"beat": the next scene's direction for the ${prog.phase} phase${st.moods?.length ? ', in the wished moods' : ''}, one sentence, no spoilers.`);
     const tensNow = openTensions(st, chat);
     tasks.push(`"tensions": the story's conflicts, as two wants that cannot both come true (not quests or obstacles). Keep 2–4 open. ${tensNow.length ? 'Update the listed ones by "id" (heat 1–5, a new "next" step, "status":"resolved" once it is settled on the page) and add new ones only when needed.' : 'Create them now.'} First use conflicts the card, setting or lore already set up ("from":"card"); invent only what is missing ("from":"invented"), with at least one between characters and one inner. Each: {"id" (omit for new),"sides" ([one name] for inner, [two names] otherwise; the player's character may be a side),"kind" ("between"|"inner"|"society"|"clock"),"wants" (what each side wants, or the two pulls of an inner conflict),"why" (why both cannot happen),"stakes","heat","next" (the next concrete thing that would raise it: a choice, a deadline, someone acting),"from"}. Scale stakes to the intensity and shape them to the wished moods; everyday life works with personal stakes. Never decide what the player's character feels or chooses. Respect the protected characters.`);
     if (reason === 'stall') tasks.push(`The story has gone ${st.quiet} replies without anything new or any tension moving. Give the most fitting tension a concrete push now: set its "next" to something that happens soon, raise its heat by 1, and make "beat" that push.`);
+    if (reason === 'reveal') tasks.push('A hidden truth was just revealed on the page. Shape "beat" and "tensions" around its immediate fallout and consequences.');
     if (shape.threads) tasks.push(`"threads": a storyline for each important character (up to 5, characters on stage first${st.shape === 'harem' ? ', every love interest gets one' : ''}), as [{"name","want" (what they want),"secret" (what they hide; keep it once set),"next" (one small thing that could happen to them next),"status" ("open" or "resolved")}]. Respect the protected characters.`);
     tasks.push('"pace": "slower" if the story is not ready for its next phase yet, "faster" if it is ahead, else "keep".');
     if (lays.some(l => lockedFate(st, l))) {
         const missing = lays.filter(l => lockedFate(st, l) && !secretsNow.some(v => v.layer === l));
-        tasks.push(`"secrets": the hidden truths of the locked fate(s), as the author's notebook. ${missing.length ? `Write 1–3 for layer ${missing.map(l => `"${l}"`).join(' and ')} now, from the locked fate's truth and twists. ` : ''}Each: {"id" (keep the id of a secret listed above; omit for a new one),"layer","text" (what is actually true, a few plain sentences),"hiddenFrom" (names of the characters who don't know it, plus "the reader" if the story hasn't shown it),"when" (what has to happen for it to come out),"changes" (who acts differently once it is out, and how),"clueIdeas" (two or three small things the story could show that point at it and could also mean something else)}. A truth is about the world and the other characters, not the player's own past or motives. Return only new secrets and ones whose details you refine; never drop or rewrite a listed one.`);
+        tasks.push(`"secrets": the hidden truths of the locked fate(s), as the author's notebook. ${missing.length ? `Write 1–3 for layer ${missing.map(l => `"${l}"`).join(' and ')} now, from the locked fate's truth and twists. ` : ''}Each: {"id" (keep the id of a secret listed above; omit for a new one),"layer","stage" ("crisis" for a smaller/mid-layer truth that may surface during the crisis to raise stakes, or "climax" for the core truth held until the climax; keep at least one main truth at "climax"),"text" (what is actually true, a few plain sentences),"hiddenFrom" (names of the characters who don't know it, plus "the reader" if the story hasn't shown it),"when" (what has to happen for it to come out),"changes" (who acts differently once it is out, and how),"clueIdeas" (two or three small things the story could show that point at it and could also mean something else)}. A truth is about the world and the other characters, not the player's own past or motives. Return only new secrets and ones whose details you refine; never drop or rewrite a listed one.`);
     }
     if (size.arcs && prog.arc >= 0.85) tasks.push('"arcSummary": two sentences on how this act resolved (or is resolving).');
 
@@ -468,9 +495,9 @@ async function runArchitect(reason) {
         tensNow.length ? `TENSIONS\n${tensNow.map(t => `${t.id} [${TENSION_KINDS[t.kind] ? t.kind : 'between'}, heat ${t.heat}/5, from ${t.from}] ${t.sides.join(' vs ')} | wants: ${t.wants.join(' / ')} | why: ${t.why} | stakes: ${t.stakes} | next: ${t.next}`).join('\n')}` : '',
         shape.threads && st.threads?.length ? `CHARACTER THREADS\n${st.threads.map(t => `${t.name} [${t.status}] wants: ${t.want} | hides: ${t.secret} | next: ${t.next}`).join('\n')}` : '',
         `CURRENT FATES\n${live.length ? JSON.stringify(live.map(fateForPrompt)) : 'none yet'}`,
-        secretsNow.length ? `AUTHOR'S NOTEBOOK (secrets of the locked fates, as the story stands)\n${secretsNow.map(v => `${v.id} [${v.layer}${v.revealed ? ', REVEALED' : ''}] ${v.text} | hidden from: ${v.unknownTo.join(', ') || 'nobody now'}${v.learned.length ? ` | found out: ${v.learned.join(', ')}` : ''} | clues planted: ${v.clues.length}${v.clues.length ? ` (last: ${v.clues[v.clues.length - 1].text})` : ''}`).join('\n')}` : '',
+        secretsNow.length ? `AUTHOR'S NOTEBOOK (secrets of the locked fates, as the story stands)\n${secretsNow.map(v => `${v.id} [${v.layer}, ${v.stage}${v.revealed ? ', REVEALED' : ''}] ${v.text} | hidden from: ${v.unknownTo.join(', ') || 'nobody now'}${v.learned.length ? ` | found out: ${v.learned.join(', ')}` : ''} | clues planted: ${v.clues.length}${v.clues.length ? ` (last: ${v.clues[v.clues.length - 1].text})` : ''}`).join('\n')}` : '',
         pruned.length ? `DISCARDED FATES (do not bring them back as they were)\n${pruned.map(f => `${f.id}: ${f.truth}`).join('\n')}` : '',
-        `SEEDS (planted threads${omittedOpen || omittedPaid ? `; ${omittedOpen + omittedPaid} older ones not shown, ${omittedOpen} of them still open` : ''})\n${seeds.length ? seeds.map(x => `${x.id} [${x.kind}, planted in ${x.phase}${size.arcs && x.arc ? ` of act ${x.arc}` : ''}, ${x.status}${x.user ? ', added by the player: weigh it more' : x.pinned ? ', pinned by the player: weigh it more' : ''}${x.fates?.some(id => liveIds.has(id)) ? `, fates ${x.fates.filter(id => liveIds.has(id)).join('/')}` : ''}]: ${x.text}`).join('\n') : 'none yet'}`,
+        `SEEDS (planted threads${omittedOpen || omittedPaid ? `; ${omittedOpen + omittedPaid} older ones not shown, ${omittedOpen} of them still open` : ''})\n${seeds.length ? seeds.map(x => `${x.id} [${x.kind}, planted in ${x.phase}${size.arcs && x.arc ? ` of act ${x.arc}` : ''}, ${x.status}${x.herring && x.status === 'open' ? ', red herring (its fate was pruned)' : ''}${x.user ? ', added by the player: weigh it more' : x.pinned ? ', pinned by the player: weigh it more' : ''}${x.fates?.some(id => liveIds.has(id)) ? `, fates ${x.fates.filter(id => liveIds.has(id)).join('/')}` : ''}]: ${x.text}`).join('\n') : 'none yet'}`,
         `RECENT STORY\n${transcript}`,
         `TASK (reason for this pass: ${reason})\n${tasks.map((t, i) => `${i + 1}. ${t}`).join('\n')}\n${storyLanguageHint()}\nThink briefly: settle each item in a line or two of thought, then write the JSON once, as your answer (do not draft it while thinking).\nAnswer with JSON only:\n{"fates":[…],"seedFates":{"s1":["A"]},"focus":["s1"],"beat":"…","pace":"keep","secrets":[],"arcSummary":""}`,
     ].filter(Boolean).join('\n\n');
