@@ -83,3 +83,62 @@ test('Scout and Architect send separate thinking efforts on the same Connection 
     assert.deepEqual(archCall?.override, { include_reasoning: true, reasoning_effort: 'max' });
     assert.deepEqual(scoutCall?.override, { include_reasoning: true, reasoning_effort: 'high' });
 });
+
+test('architectDue wakes immediately on a fresh secret reveal, halves cadence in climax, and respects slow-burn shift', async () => {
+    const { architectDue } = await import('../engine.js');
+    const s = { every: 8 };
+    const mkChat = n => Array.from({ length: n }, (_, i) => ({ name: i % 2 ? 'User' : 'Bot', is_user: i % 2 === 1, mes: `m${i}`, swipe_id: 0 }));
+
+    // Fresh secret reveal triggers 'reveal' on the next bot reply
+    const stRev = newState({ size: 'medium' });
+    stRev.startedAt = 0;
+    stRev.lastArchitectAt = 80;
+    stRev.lastPhase = 'crisis/crisis';
+    stRev.tensions = [{ id: 'T1', sides: ['A', 'B'], why: 'w', status: 'open', heat: 3, shifts: [] }];
+    stRev.fates = [{ id: 'A', layer: 'main', status: 'locked', truth: 't', score: 80 }];
+    stRev.secrets = [{ id: 'K1', layer: 'main', stage: 'crisis', text: 'sec', revealed: { msgId: 82, swipeId: 0 } }];
+    assert.equal(architectDue(stRev, mkChat(85), s), 'reveal');
+
+    // Climax halves cadence from 8 to 4 bot replies
+    const stCli = newState({ size: 'medium' });
+    stCli.startedAt = 0;
+    stCli.lastArchitectAt = 112;
+    stCli.lastPhase = 'climax/climax';
+    stCli.tensions = [{ id: 'T1', sides: ['A', 'B'], why: 'w', status: 'open', heat: 4, shifts: [] }];
+    stCli.fates = [{ id: 'A', layer: 'main', status: 'locked', truth: 't', score: 80 }];
+    stCli.secrets = [{ id: 'K1', layer: 'main', stage: 'climax', text: 'sec', revealed: null }];
+    // 112 -> 121 has 4 bot messages (114, 116, 118, 120): due at 4 in climax (would wait for 8 in rising)
+    assert.equal(architectDue(stCli, mkChat(121), s), 'cadence');
+    assert.equal(architectDue(stCli, mkChat(119), s), null);
+
+    // Slow-burn shift delays 'lock' in architectDue just like lockIfDue
+    const stSlow = newState({ size: 'medium' });
+    stSlow.startedAt = 0;
+    stSlow.shift = 0.2;
+    stSlow.lastArchitectAt = 92;
+    stSlow.lastPhase = 'rising/rising';
+    stSlow.tensions = [{ id: 'T1', sides: ['A', 'B'], why: 'w', status: 'open', heat: 2, shifts: [] }];
+    stSlow.fates = [
+        { id: 'A', layer: 'main', status: 'alive', truth: 'a', score: 70 },
+        { id: 'B', layer: 'main', status: 'alive', truth: 'b', score: 65 },
+    ];
+    assert.equal(architectDue(stSlow, mkChat(95), s), null, '63% raw - 20% slow shift = 43% < 60% lock point');
+});
+
+test('Scout prompt includes seed open questions, active beat watch, and latest exchange; Architect sees red herrings', async () => {
+    st.seeds.push({ id: 's99', text: 'รอยเท้านอกหน้าต่าง', question: 'ใครมายืนดูตอนดึก', kind: 'question', msgId: 2, swipeId: 0, phase: 'setup', fates: ['Z'], herring: true, status: 'open' });
+    st.beat = 'ให้มีเสียงเคาะประตูตอนดึก';
+    st.beatDone = null;
+    say(16, true);
+    say(17, false);
+    scheduleScout(0);
+    await new Promise(r => setTimeout(r, 50));
+    const scoutUser = sent.filter(m => m[0].content.includes('continuity scout')).at(-1)[1].content;
+    assert.match(scoutUser, /\[?.*ใครมายืนดูตอนดึก\]/);
+    assert.match(scoutUser, /CURRENT BEAT TO WATCH:\nให้มีเสียงเคาะประตูตอนดึก/);
+    assert.match(scoutUser, /the latest exchange \(messages #16–#17\)/);
+
+    await weaveNow('manual');
+    const archUser = sent.filter(m => !m[0].content.includes('continuity scout')).at(-1)[1].content;
+    assert.match(archUser, /red herring \(its fate was pruned\)/);
+});

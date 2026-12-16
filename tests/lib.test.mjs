@@ -1129,4 +1129,107 @@ test('reasoningOverride maps per-role thinking effort for DeepSeek and other pro
     assert.match(apiErrorText(new Error('Unsupported DeepSeek reasoning_effort: minimal')), /ระดับการคิด/);
 });
 
+test('beat completion hides Next beat after it plays out and reverts if that reply is swiped away', async () => {
+    const { beatActive, applyScoutBeat } = await import('../lib.js');
+    const st = newState({ size: 'medium' });
+    const chat = chatOf(12);
+    applyArchitect(st, { beat: 'ให้คนสวนเผลอทำกุญแจตก' }, { at: 10, prog: progressOf(st, chat) });
+    assert.equal(beatActive(st, chat), true);
+    assert.match(buildInjection(st, chat), /Next beat: ให้คนสวนเผลอทำกุญแจตก/);
+
+    assert.equal(applyScoutBeat(st, { beatDone: true }, { msgId: 11, swipeId: 0 }), true);
+    assert.equal(beatActive(st, chat), false);
+    assert.doesNotMatch(buildInjection(st, chat), /Next beat:/, 'completed beat stops nagging the writer');
+
+    // Swiping reply #11 brings the beat back
+    chat[11].swipe_id = 1;
+    assert.equal(beatActive(st, chat), true);
+    assert.match(buildInjection(st, chat), /Next beat: ให้คนสวนเผลอทำกุญแจตก/);
+
+    // A new beat from the Architect resets beatDone
+    chat[11].swipe_id = 0;
+    assert.equal(beatActive(st, chat), false);
+    applyArchitect(st, { beat: 'จดหมายฉบับที่สองมาถึง' }, { at: 12, prog: progressOf(st, chat) });
+    assert.equal(beatActive(st, chat), true);
+    assert.match(buildInjection(st, chat), /Next beat: จดหมายฉบับที่สองมาถึง/);
+});
+
+test('updateSeeds evolves an open seed swipe-safely without losing setup phase or fate links', async () => {
+    const { updateSeeds } = await import('../lib.js');
+    const st = newState({ size: 'medium' });
+    const chat = chatOf(15);
+    addSeeds(st, [{ text: 'จดหมายปิดผนึกของยาย', question: 'ข้างในเขียนอะไรไว้', kind: 'object' }], { msgId: 2, swipeId: 0 }, 'setup');
+    st.seeds[0].fates = ['A'];
+
+    const n = updateSeeds(st, chat, [{ id: 's1', text: 'จดหมายของยายเปิดแล้ว ข้างในมีกุญแจห้องใต้ดิน', question: 'ห้องใต้ดินซ่อนอะไรอยู่' }], { msgId: 10, swipeId: 0 });
+    assert.equal(n, 1);
+    let live = liveSeeds(st, chat);
+    assert.equal(live[0].text, 'จดหมายของยายเปิดแล้ว ข้างในมีกุญแจห้องใต้ดิน');
+    assert.equal(live[0].question, 'ห้องใต้ดินซ่อนอะไรอยู่');
+    assert.equal(live[0].phase, 'setup');
+    assert.deepEqual(live[0].fates, ['A']);
+
+    // Deduplication also catches the updated wording
+    assert.equal(addSeeds(st, [{ text: 'จดหมายของยายเปิดแล้ว ข้างในมีกุญแจห้องใต้ดิน', question: 'ใครซ่อนไว้' }], { msgId: 12 }, 'rising').length, 0);
+
+    // Swiping #10 reverts to the prior wording; carrying into a new chat flattens the on-screen wording
+    chat[10].swipe_id = 1;
+    assert.equal(liveSeeds(st, chat)[0].text, 'จดหมายปิดผนึกของยาย');
+    chat[10].swipe_id = 0;
+    const carried = carryState(st, chat, { chatId: 'c2', from: 'c1' });
+    assert.equal(carried.seeds[0].text, 'จดหมายของยายเปิดแล้ว ข้างในมีกุญแจห้องใต้ดิน');
+    assert.equal(carried.seeds[0].updates.length, 0);
+});
+
+test('seedsForScout keeps focus, locked-fate, and living setup seeds visible even past 30 newer seeds', () => {
+    const st = newState({ size: 'medium' });
+    addSeeds(st, [{ text: 'ปมช่วงปูเรื่องที่ล็อกแล้ว', question: 'ใครเป็นคนทำ' }], { msgId: 1 }, 'setup');
+    addSeeds(st, [{ text: 'ปมที่กำลังโฟกัส', question: 'หายไปไหน' }], { msgId: 2 }, 'rising');
+    for (let i = 3; i < 45; i++) addSeeds(st, [{ text: `ปมใหม่ ${i}`, question: `ถาม ${i}` }], { msgId: i }, 'rising');
+    st.fates.push({ id: 'A', layer: 'main', status: 'locked', truth: 't', score: 80 });
+    st.seeds[0].fates = ['A'];
+    st.focus = ['s2'];
+
+    const list = seedsForScout(st, chatOf(50));
+    assert.equal(list.length, 30);
+    assert.ok(list.some(s => s.id === 's1'), 'locked-fate setup seed stays visible to Scout');
+    assert.ok(list.some(s => s.id === 's2'), 'focus seed stays visible to Scout');
+});
+
+test('layered secrets release crisis-stage truths in crisis while holding climax truths until climax', () => {
+    const st = newState({ size: 'medium' });
+    st.fates.push({ id: 'A', layer: 'main', status: 'locked', truth: 't', score: 80 });
+    mergeSecrets(st, [
+        { layer: 'main', stage: 'crisis', text: 'ความลับย่อย: พ่อบ้านเป็นสายให้ตระกูลอื่น', hiddenFrom: ['the reader'] },
+        { layer: 'main', stage: 'climax', text: 'ความลับใหญ่: เจ้าบ้านตัวจริงหายตัวไปสิบปีแล้ว', hiddenFrom: ['the reader'] },
+    ]);
+
+    const crisisProg = progressOf(st, chatOf(95)); // ~63% -> crisis
+    assert.equal(crisisProg.mainPhase, 'crisis');
+    const atCrisis = secretsByTiming(st, crisisProg, chatOf(95));
+    assert.equal(atCrisis.free.length, 1);
+    assert.equal(atCrisis.free[0].stage, 'crisis');
+    assert.equal(atCrisis.hold.length, 1);
+    assert.equal(atCrisis.hold[0].stage, 'climax');
+
+    const climaxProg = progressOf(st, chatOf(120)); // 80% -> climax
+    const atClimax = secretsByTiming(st, climaxProg, chatOf(120));
+    assert.equal(atClimax.free.length, 2);
+    assert.equal(atClimax.hold.length, 0);
+});
+
+test('slow-burn pace shift reaches +0.25 and holds back both phase and lock point', () => {
+    const st = newState({ size: 'medium' });
+    const chat = chatOf(95); // 63% raw progress (past 60% lockMain)
+    st.fates.push(
+        { id: 'A', layer: 'main', status: 'alive', truth: 'a', score: 80, bornAt: 0 },
+        { id: 'B', layer: 'main', status: 'alive', truth: 'b', score: 60, bornAt: 0 },
+    );
+    for (let i = 0; i < 6; i++) applyArchitect(st, { pace: 'slower' }, { at: 20, prog: progressOf(st, chatOf(20)) });
+    assert.equal(st.shift, 0.25);
+    assert.equal(phaseAt(0.63, st.shift), 'rising', 'slow-burn keeps 63% raw progress in rising');
+    assert.equal(lockIfDue(st, progressOf(st, chat), 'main', 95), null, 'slow-burn delays locking past raw 60%');
+});
+
+
 
