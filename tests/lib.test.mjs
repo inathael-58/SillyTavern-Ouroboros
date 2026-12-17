@@ -11,6 +11,7 @@ import {
     mainGateOpen, breaksProtection, normProtected, mergeThreads, onStageNames,
     seedsForArchitect, untiedSeeds, seedsForScout, pastLines, markShown, acceptSeedItems,
     mergeTensions, openTensions, applyScoutTensions, tensionLines, MAX_OPEN_TENSIONS, apiNote, errorWithApi,
+    beatActive, hasPendingBeat, skipBeat,
 } from '../lib.js';
 
 /** A chat of n visible messages, alternating user/bot, starting with a bot greeting. */
@@ -1229,6 +1230,44 @@ test('slow-burn pace shift reaches +0.25 and holds back both phase and lock poin
     assert.equal(st.shift, 0.25);
     assert.equal(phaseAt(0.63, st.shift), 'rising', 'slow-burn keeps 63% raw progress in rising');
     assert.equal(lockIfDue(st, progressOf(st, chat), 'main', 95), null, 'slow-burn delays locking past raw 60%');
+});
+
+test('holdBeat pauses Next beat and sandbox hooks without losing moods/threads, and skipBeat clears the pending beat', () => {
+    const st = newState({ size: 'medium', moods: ['โรแมนติก'] });
+    const chat = chatOf(12);
+    st.beat = 'มีคนเคาะประตูห้องรับรองสองครั้ง';
+    assert.equal(hasPendingBeat(st, chat), true);
+    assert.equal(beatActive(st, chat), true);
+    assert.match(buildInjection(st, chat), /Next beat: มีคนเคาะประตูห้องรับรองสองครั้ง/);
+
+    // Hold beat: Next beat stops being injected, while moods and pending status remain intact
+    st.holdBeat = true;
+    assert.equal(hasPendingBeat(st, chat), true, 'pending beat still exists while held');
+    assert.equal(beatActive(st, chat), false, 'held beat is not active for injection');
+    const heldText = buildInjection(st, chat);
+    assert.doesNotMatch(heldText, /Next beat:/);
+    assert.match(heldText, /Moods the player wants/);
+
+    // Release hold: Next beat resumes
+    st.holdBeat = false;
+    assert.match(buildInjection(st, chat), /Next beat: มีคนเคาะประตูห้องรับรองสองครั้ง/);
+
+    // Skip beat: permanently clears the pending beat
+    assert.equal(skipBeat(st), true);
+    assert.equal(skipBeat(st), false, 'second skip reports nothing left to clear');
+    assert.equal(hasPendingBeat(st, chat), false);
+    assert.doesNotMatch(buildInjection(st, chat), /Next beat:/);
+
+    // Sandbox hooks respect holdBeat and skipBeat too
+    const sb = newState({ shape: 'sandbox' });
+    sb.hooks = ['ประกาศจับติดหน้าโรงเตี๊ยม'];
+    assert.equal(hasPendingBeat(sb, chat), true);
+    assert.match(buildInjection(sb, chat), /Hooks the world could offer/);
+    sb.holdBeat = true;
+    assert.doesNotMatch(buildInjection(sb, chat), /Hooks the world could offer/);
+    sb.holdBeat = false;
+    assert.equal(skipBeat(sb), true);
+    assert.equal(hasPendingBeat(sb, chat), false);
 });
 
 
