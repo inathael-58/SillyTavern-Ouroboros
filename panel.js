@@ -9,7 +9,7 @@ import {
     lockedPastChat, unlockFate, stuckFates, releaseFate, cutThreads, newCycle, forgetRewind, addSeeds, SEED_KINDS, normKind, TROPES, TROPE_CATEGORIES, MOODS, moodAdvice,
     newState, activeSecrets, INTENSITY, INTENSITY_IDS, TONES,
     SHAPES, SHAPE_IDS, CANON, PROTECT_RULES, normProtected,
-    TENSION_KINDS, mergeTensions, tensionView, apiNote, errorWithApi,
+    TENSION_KINDS, mergeTensions, tensionView, apiNote, errorWithApi, hasPendingBeat, skipBeat,
 } from './lib.js';
 import { ouroMark, headPath, mouthAhead } from './icon.js';
 
@@ -302,9 +302,11 @@ function renderHome(st) {
     else for (const f of stuckFates(st)) banners.push(`<div class="ouro-banner">${icon('fa-link-slash')} <span>เรื่องแหวกไปไกล ผู้ทอชะตาเห็นว่าความจริงที่ล็อกไว้${layerLabel[f.layer] ? `ของ${layerLabel[f.layer]}` : ''}อาจไปต่อไม่ได้แล้ว ปลดล็อกแล้วทอใหม่จากตรงนี้ หรือเก็บไว้ให้เรื่องหาทางกลับไปเอง</span>${confirmBtn('release', 'ปลดล็อกแล้วทอใหม่', 'ouro-small', `data-id="${esc(f.id)}"`)}<button class="ouro-btn ouro-small" data-act="release-keep" data-id="${esc(f.id)}">เก็บไว้</button></div>`);
     if (st.ended) banners.push(`<div class="ouro-banner">${icon('fa-flag-checkered')} <span>ปิดเรื่องแล้ว · บันทึกลับหยุดส่ง</span><button class="ouro-btn ouro-small" data-act="reopen">เปิดเรื่องต่อ</button>${confirmBtn('cycle', 'เริ่มภาคใหม่', 'ouro-small')}</div>`);
     else if (prog.done) banners.push(`<div class="ouro-banner">${icon('fa-flag')} <span>ถึงความยาวที่วางไว้แล้ว จะปิดเรื่อง หรือเริ่มภาคใหม่ต่อ</span>${confirmBtn('end', 'ปิดเรื่อง', 'ouro-small')}${confirmBtn('cycle', 'เริ่มภาคใหม่', 'ouro-small')}</div>`);
+    if (st.holdBeat) banners.push(`<div class="ouro-banner">${icon('fa-pause')} <span>พักจังหวะถัดไปอยู่ · ไม่ส่ง Next beat ชั่วคราว (อารมณ์ ปม และความลับยังทำงานตามปกติ)</span><button class="ouro-btn ouro-small" data-act="hold-beat">ปล่อยจังหวะต่อ</button></div>`);
     if (!host.settings().enabled) banners.push(`<div class="ouro-banner">${icon('fa-power-off')} <span>Ouroboros ปิดอยู่ใน Extensions · ไม่เก็บปม ไม่ส่งบันทึกลับ</span></div>`);
 
     const allLocked = lays.every(l => lockedFate(st, l));
+    const pendingBeat = hasPendingBeat(st, c);
     const finaleBtn = size.arcs === Infinity
         ? (st.finale ? '' : confirmBtn('finale', `${icon('fa-mountain-sun')} เข้าสู่บทสุดท้าย`))
         : (prog.phase === 'climax' || prog.phase === 'resolution' || st.progressFloor ? '' : confirmBtn('finale', `${icon('fa-forward')} ขอปิดเรื่อง`));
@@ -334,11 +336,13 @@ ${statusLine()}
 <section class="ouro-card">
   <h4>คุมทิศทาง</h4>
   <div class="ouro-actions">
+    <button class="ouro-btn ${st.holdBeat ? 'ouro-primary' : ''}" data-act="hold-beat">${icon(st.holdBeat ? 'fa-play' : 'fa-pause')} ${st.holdBeat ? 'กำลังพักจังหวะ' : 'พักจังหวะ'}</button>
+    <button class="ouro-btn" data-act="skip-beat" ${pendingBeat ? '' : 'disabled title="ยังไม่มีจังหวะถัดไปค้างอยู่"'}>${icon('fa-forward-step')} ข้ามจังหวะนี้</button>
     <button class="ouro-btn" data-act="weave" ${host.status.busy ? 'disabled' : ''}>${icon('fa-wand-magic-sparkles')} ทอชะตาตอนนี้</button>
     ${confirmBtn('cut', `${icon('fa-scissors')} ตัดด้าย`, '', allLocked ? 'disabled title="ชะตาล็อกแล้วทั้งหมด"' : '')}
     ${finaleBtn}
   </div>
-  <p class="ouro-hint">ตัดด้าย = ทิ้งชะตาที่ยังไม่ล็อกแล้วเขียนใหม่ ใช้เมื่อรู้สึกว่าเรื่องกำลังไปทางที่ไม่ชอบ ไม่ต้องรู้ว่าทางนั้นคืออะไร</p>
+  <p class="ouro-hint">พักจังหวะ = หยุดส่งจังหวะถัดไปชั่วคราวเวลาอยากอยู่ฉากสงบๆ · ข้ามจังหวะนี้ = ทิ้งจังหวะที่เพิ่ง swipe หนีโดยไม่เปิดสปอยล์ · ตัดด้าย = ทิ้งชะตาที่ยังไม่ล็อกแล้วเขียนใหม่</p>
   <div class="ouro-row ouro-size-row"><span>ความเข้ม</span><select class="ouro-input" data-field="intensity">${INTENSITY_IDS.map(id => `<option value="${id}" ${(st.intensity ?? 'real') === id ? 'selected' : ''}>${INTENSITY[id].label}</option>`).join('')}</select></div>
   <div class="ouro-row ouro-size-row"><span>ขนาดแผน</span><select class="ouro-input" data-field="size" ${st.shape === 'sandbox' ? 'disabled title="โลกเปิดใช้องก์ต่อกันไปเรื่อย ๆ"' : ''}>${SIZE_IDS.map(id => `<option value="${id}" ${st.size === id ? 'selected' : ''}>${SIZES[id].label}</option>`).join('')}</select></div>
 </section>
@@ -646,6 +650,17 @@ function handle(act, btn) {
         }
         // home
         case 'mood': toggle(st.moods, val); return done();
+        case 'hold-beat': {
+            st.holdBeat = !st.holdBeat;
+            toastr.info(st.holdBeat ? 'พักจังหวะถัดไปไว้แล้ว (ไม่ส่ง Next beat ชั่วคราว)' : 'ปล่อยจังหวะถัดไปตามปกติแล้ว', 'Ouroboros', { timeOut: 2200 });
+            return done();
+        }
+        case 'skip-beat': {
+            if (!skipBeat(st)) { toastr.info('ยังไม่มีจังหวะถัดไปค้างอยู่', 'Ouroboros', { timeOut: 1800 }); return; }
+            forgetRewind(st);
+            toastr.info('ข้ามจังหวะถัดไปแล้ว · รอบหน้าจะไม่แทรกจังหวะเดิม', 'Ouroboros', { timeOut: 2200 });
+            return done();
+        }
         case 'weave': host.weave('manual'); toastr.info('เริ่มทอชะตาแล้ว', 'Ouroboros', { timeOut: 2000 }); return render();
         case 'scout': host.scout(); return render();
         case 'backfill': host.backfill(); return render();

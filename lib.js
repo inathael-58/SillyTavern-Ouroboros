@@ -551,6 +551,7 @@ export function newState(o = {}, rand = Math.random) {
         nextSeed: 1,
         beat: '',
         beatDone: null,
+        holdBeat: false,
         focus: [],
         secrets: [],
         shift: 0,
@@ -889,9 +890,27 @@ export function updateSeeds(st, chat, items, ref, max = 2) {
     return n;
 }
 
-/** True when the Architect's current beat has not been completed on screen yet. */
+/** True when a beat (or sandbox hooks) is queued and has not been completed on screen yet. */
+export function hasPendingBeat(st, chat) {
+    if (!st) return false;
+    if (st.shape === 'sandbox' && st.hooks?.length) return true;
+    return Boolean(String(st.beat ?? '').trim() && !(st.beatDone && onScreen(chat, st.beatDone)));
+}
+
+/** True when the Architect's current beat is ready to be sent to the writer (not held and not yet completed). */
 export function beatActive(st, chat) {
-    return Boolean(String(st?.beat ?? '').trim() && !(st.beatDone && onScreen(chat, st.beatDone)));
+    if (!st || st.holdBeat) return false;
+    return Boolean(String(st.beat ?? '').trim() && !(st.beatDone && onScreen(chat, st.beatDone)));
+}
+
+/** Drop the current pending beat (and sandbox hooks) without revealing it. Returns true if anything was cleared. */
+export function skipBeat(st) {
+    if (!st) return false;
+    const had = Boolean(String(st.beat ?? '').trim() || (st.shape === 'sandbox' && st.hooks?.length));
+    st.beat = '';
+    st.beatDone = null;
+    if (st.shape === 'sandbox' && Array.isArray(st.hooks)) st.hooks = [];
+    return had;
 }
 
 /** Mark the current beat as played out on screen (swipe-safe). Returns true when newly marked. */
@@ -1406,7 +1425,7 @@ export function buildInjection(st, chat, template = DEFAULT_TEMPLATE, { player =
     const mood = moodLine(st.moods, 'writer');
     if (mood) phase += `\n${mood}`;
     let beat = beatActive(st, chat) ? `Next beat: ${st.beat}` : '';
-    if (st.shape === 'sandbox' && st.hooks?.length) beat = `Hooks the world could offer (the player may take or ignore them; never force one):\n${st.hooks.map(h => `- ${h}`).join('\n')}`;
+    if (!st.holdBeat && st.shape === 'sandbox' && st.hooks?.length) beat = `Hooks the world could offer (the player may take or ignore them; never force one):\n${st.hooks.map(h => `- ${h}`).join('\n')}`;
     const focus = pickFocus(st, chat, prog);
     const seeds = focus.length ? `Threads worth picking up (weave them in subtly, no exposition):\n${focus.map(s => `- ${s.text}`).join('\n')}` : '';
     const { hold, free, revealed } = secretsByTiming(st, prog, chat);
