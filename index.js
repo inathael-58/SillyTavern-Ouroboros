@@ -16,7 +16,7 @@ const MODULE = 'ouroboros';
 const LOG = '[Ouroboros]';
 const VERSION = '0.7.19'; // ให้ตรงกับ manifest.json เสมอ
 const BASE_URL = new URL('.', import.meta.url);
-const FILES = ['index.js', 'lib.js', 'engine.js', 'panel.js', 'ai.js', 'diag.js', 'launcher.js', 'theme-palette.js', 'style.css', 'manifest.json'];
+const FILES = ['index.js', 'lib.js', 'engine.js', 'panel.js', 'ai.js', 'diag.js', 'layout-diagnostics.js', 'launcher.js', 'theme-palette.js', 'style.css', 'manifest.json'];
 
 const POS = { IN_CHAT: 1 };
 const ROLE = { SYSTEM: 0, USER: 1, ASSISTANT: 2 };
