@@ -1,5 +1,7 @@
 // Ouroboros — on-screen diagnostics (phones have no console). Adapted from the shared overlay checklist.
 
+import { elName, fixedBreakers } from './layout-diagnostics.js';
+
 const diagLog = [];
 export function diag(msg) {
     diagLog.push(`${new Date().toISOString().slice(11, 23)} ${msg}`);
@@ -9,25 +11,6 @@ export function diag(msg) {
 const BASE = new URL('.', import.meta.url).href;
 window.addEventListener('error', e => { if (String(e.filename || '').startsWith(BASE)) diag(`window error ${e.message} @${String(e.filename).slice(BASE.length)}:${e.lineno}`); });
 window.addEventListener('unhandledrejection', e => { if (String(e.reason?.stack || '').includes(BASE)) diag(`unhandled ${e.reason?.message ?? e.reason}`); });
-
-function elName(el) {
-    if (!el) return 'null';
-    const cls = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : '';
-    return `${el.tagName?.toLowerCase()}${el.id ? '#' + el.id : ''}${cls}`;
-}
-
-function fixedBreakers(el) {
-    const out = [];
-    for (let n = el?.parentElement; n; n = n.parentElement) {
-        const cs = getComputedStyle(n);
-        const bad = ['transform', 'perspective', 'filter', 'backdropFilter', 'contain', 'willChange']
-            .filter(k => cs[k] && !['none', 'normal', 'auto', ''].includes(cs[k]))
-            .map(k => `${k}:${cs[k]}`);
-        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') bad.push(`display:${cs.display} visibility:${cs.visibility} opacity:${cs.opacity}`);
-        if (bad.length) out.push(`${elName(n)} {${bad.join('; ')}}`);
-    }
-    return out;
-}
 
 /** The report never contains fate or secret text: only counts, settings and layout. */
 export async function runDiagnostics({ VERSION, remoteVersion, settingsSummary, stateSummary, openOverlay, closeOverlay, OVERLAY_ID, FRAME_SELECTOR }) {
@@ -55,7 +38,7 @@ export async function runDiagnostics({ VERSION, remoteVersion, settingsSummary, 
             const el = document.elementFromPoint(innerWidth / 2, innerHeight * fy);
             return `${Math.round(fy * 100)}%=${o.contains(el) ? 'overlay' : elName(el)}`;
         }).join(' · '));
-        const br = fixedBreakers(o);
+        const br = fixedBreakers(o, getComputedStyle);
         add('fixed breakers', br.length ? br.join(' | ') : 'none');
     }
     add('log', '');
